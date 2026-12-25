@@ -1,0 +1,14 @@
+[Unit]
+Description=xremap service
+After=default.target
+
+[Service]
+ExecStart=/usr/bin/env xremap %h/.config/xremap/config.yml
+StandardOutput=journal
+StandardError=journal
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+
+

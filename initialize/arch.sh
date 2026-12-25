@@ -1,5 +1,8 @@
-if [ "$NO_SUDO" != "1" ]; then
-    sudo pacman -Syu
-    sudo pacman -S --noconfirm \
-        git pkg-config openssl curl wget fuse2 unzip zsh gcc neovim
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [ "${NO_SUDO:-0}" != "1" ]; then
+    sudo pacman -Syu --noconfirm
+    sudo pacman -S --noconfirm --needed \
+        git pkg-config openssl curl wget unzip zsh tmux gcc xclip chezmoi mise
 fi
