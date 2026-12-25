@@ -1,9 +1,9 @@
-export XDG_CONFIG_HOME="$HOME/.xdg/config"
-export XDG_DATA_HOME="$HOME/.xdg/data"
-export XDG_STATE_HOME="$HOME/.xdg/state"
-export XDG_CACHE_HOME="$HOME/.xdg/cache"
+export XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
+export XDG_DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+export XDG_STATE_HOME="${XDG_STATE_HOME:-$HOME/.local/state}"
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
 
-export ZDOTDIR=$XDG_CONFIG_HOME/zsh
+export ZDOTDIR="$XDG_CONFIG_HOME/zsh"
 
 export CARGO_HOME="$XDG_DATA_HOME/rust/cargo"
 export RUSTUP_HOME="$XDG_DATA_HOME/rust/rustup"

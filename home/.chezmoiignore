@@ -1,0 +1,16 @@
+# Documentation files inside config directories
+.config/**/README.md
+
+{{ if ne .chezmoi.os "linux" }}
+.zshenv
+.config/zsh
+.config/tmux
+.config/xremap
+.config/systemd
+.config/Code
+{{ end }}
+
+{{ if ne .chezmoi.os "windows" }}
+AppData
+wezterm.ahk
+{{ end }}
