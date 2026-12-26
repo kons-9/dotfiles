@@ -1,0 +1,281 @@
+-- Pi の ACP 接続からトークン使用量・コストを取得し、
+-- winbar（累計）と各返信の次の行（1ターンあたりの増分）に表示するモジュール
+local M = {}
+
+local connections = setmetatable({}, { __mode = "kv" }) -- アダプター -> 接続（GC 対象になるよう弱参照）
+local buf_connections = setmetatable({}, { __mode = "v" }) -- bufnr -> 接続
+local usage = setmetatable({}, { __mode = "k" }) -- 接続 -> 最新の usage_update
+local turn_baseline = setmetatable({}, { __mode = "k" }) -- 接続 -> ターン開始時点の { session_id, used, usd }
+
+-- 環境変数 PI_USD_JPY_RATE から為替レートを取得（未設定・不正値なら 150 円）
+local function get_usd_jpy_rate()
+  local rate = tonumber(vim.env.PI_USD_JPY_RATE)
+  return (rate and rate > 0 and rate < math.huge) and rate or 150
+end
+
+-- トークン数を 127.6k / 1000k のような短縮表記に整形する
+local function format_tokens_short(n)
+  if type(n) ~= "number" then
+    return "0"
+  end
+  if n < 1000 then
+    return tostring(math.floor(n))
+  end
+  local k = n / 1000
+  -- 小数点第1位が 0 なら整数表記（例: 1000.0k -> 1000k）にする
+  local s = string.format("%.1f", k):gsub("%.0$", "")
+  return s .. "k"
+end
+
+-- USD 金額を "$12.34/1851円" 形式に整形する（prefix に "+" などを付けられる）
+local function format_cost_short(usd, prefix)
+  prefix = prefix or ""
+  if type(usd) ~= "number" then
+    return prefix .. "$—/—円"
+  end
+  local jpy = usd * get_usd_jpy_rate()
+  return string.format("%s$%.2f/%.0f円", prefix, usd, jpy)
+end
+
+-- usage_update から USD 金額を取り出す
+local function extract_usd(update)
+  local cost = update and update.cost
+  if type(cost) == "table" and cost.currency == "USD" and type(cost.amount) == "number" then
+    return cost.amount
+  end
+  return nil
+end
+
+-- 表示中のチャットウィンドウの winbar を再描画する
+local function redraw_chat_winbar(bufnr)
+  if not bufnr or not vim.api.nvim_buf_is_valid(bufnr) then
+    return
+  end
+  vim.schedule(function()
+    for _, win in ipairs(vim.api.nvim_list_wins()) do
+      if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == bufnr then
+        pcall(vim.api.nvim__redraw, { win = win, winbar = true })
+      end
+    end
+  end)
+end
+
+-- 右上（winbar）用のステータス文字列を組み立てる
+-- 例: "gemini-4-neon/medium, 127.6k/1000k(12.8%), $0.12/18円"
+function M.format_winbar(metadata)
+  local raw_title = (metadata and metadata.title) or "CodeCompanion.nvim"
+  -- タイトルが長い場合でも右側の情報が隠れないよう省略する
+  if vim.fn.strchars(raw_title) > 20 then
+    raw_title = vim.fn.strcharpart(raw_title, 0, 20) .. "…"
+  end
+  local title = raw_title:gsub("%%", "%%%%")
+
+  local raw_model = (metadata and metadata.adapter and metadata.adapter.model)
+    or (metadata and metadata.config_options and metadata.config_options.model and metadata.config_options.model.current)
+  -- プロバイダ接頭辞（例: github-copilot/）を除いて短縮表示する
+  local model = raw_model and (raw_model:match("[^/]+$") or raw_model)
+    or (metadata and metadata.adapter and metadata.adapter.name)
+    or "CodeCompanion"
+
+  local effort = metadata
+    and metadata.config_options
+    and metadata.config_options.thought_level
+    and metadata.config_options.thought_level.current
+
+  local head = effort and (model .. "/" .. effort) or model
+  local parts = { head }
+
+  -- ACP 接続のときだけ metadata から対応する接続の最新 usage_update を引く
+  local conn
+  if metadata and metadata.adapter and metadata.adapter.type == "acp" then
+    for bufnr, meta in pairs(_G.codecompanion_chat_metadata or {}) do
+      if meta == metadata then
+        conn = buf_connections[bufnr]
+        break
+      end
+    end
+  end
+  local last = conn and usage[conn]
+  if last and last.session_id == conn.session_id and last.update then
+    local used = last.update.used
+    local size = last.update.size
+    if type(used) == "number" and type(size) == "number" and size > 0 then
+      table.insert(
+        parts,
+        string.format("%s/%s(%.1f%%)", format_tokens_short(used), format_tokens_short(size), 100 * used / size)
+      )
+    end
+    local usd = extract_usd(last.update)
+    if usd then
+      table.insert(parts, format_cost_short(usd))
+    end
+  elseif metadata and type(metadata.tokens) == "number" and metadata.tokens > 0 then
+    table.insert(parts, format_tokens_short(metadata.tokens))
+  end
+
+  local info = table.concat(parts, ", "):gsub("%%", "%%%%")
+  return string.format("%%#CodeCompanionChatHeader# %s%%*%%=%%#Comment#%s ", title, info)
+end
+
+-- CodeCompanion の display.chat.token_count から呼ばれるフォーマッター（1ターンあたりの増分を返す）
+function M.format(tokens, adapter)
+  local conn = adapter and connections[adapter]
+  local last = conn and usage[conn]
+  if not conn or not last or last.session_id ~= conn.session_id or not last.update then
+    return string.format("+%s tokens", format_tokens_short(tokens))
+  end
+
+  local cur_used = type(last.update.used) == "number" and last.update.used or tokens
+  local cur_usd = extract_usd(last.update)
+  local base = turn_baseline[conn]
+
+  local delta_tokens = cur_used
+  local delta_usd = cur_usd
+  if base and base.session_id == conn.session_id then
+    delta_tokens = math.max(0, cur_used - (base.used or 0))
+    if cur_usd and base.usd then
+      delta_usd = math.max(0, cur_usd - base.usd)
+    end
+  end
+
+  -- 次ターンに備えて基準値を最新値へ進める
+  turn_baseline[conn] = {
+    session_id = conn.session_id,
+    used = cur_used,
+    usd = cur_usd or 0,
+  }
+
+  local text = string.format("+%s tokens", format_tokens_short(delta_tokens))
+  if delta_usd then
+    text = text .. ", " .. format_cost_short(delta_usd, "+")
+  end
+  return text
+end
+
+-- 各返信の末尾行の直下に、そのターン分の増分を仮想行（virt_lines）として表示する
+local function patch_token_display()
+  local ok, cc_tokens = pcall(require, "codecompanion.utils.tokens")
+  if not ok or cc_tokens._pi_next_line_patched then
+    return
+  end
+  cc_tokens._pi_next_line_patched = true
+
+  local orig_display = cc_tokens.display
+  cc_tokens.display = function(args)
+    local bufnr = args and args.bufnr
+    if not bufnr or not vim.api.nvim_buf_is_valid(bufnr) or not args.token_str then
+      return orig_display(args)
+    end
+
+    -- バッファ末尾から遡って最後の非空行（最新返信の最終行）を探す
+    local line_count = vim.api.nvim_buf_line_count(bufnr)
+    local target_row = math.max(line_count - 1, 0)
+    local lines = vim.api.nvim_buf_get_lines(bufnr, 0, line_count, false)
+    for i = line_count, 1, -1 do
+      if lines[i] and lines[i]:match("%S") then
+        target_row = i - 1
+        break
+      end
+    end
+
+    -- 過去の返信の増分は残しつつ、同じ行に既にある extmark だけ重複防止で置き換える
+    local existing = vim.api.nvim_buf_get_extmarks(bufnr, args.ns_id, { target_row, 0 }, { target_row, -1 }, {})
+    for _, mark in ipairs(existing) do
+      vim.api.nvim_buf_del_extmark(bufnr, args.ns_id, mark[1])
+    end
+
+    -- 返信の次の行として仮想行（virt_lines）を差し込む
+    vim.api.nvim_buf_set_extmark(bufnr, args.ns_id, target_row, 0, {
+      virt_lines = {
+        { { args.token_str, "CodeCompanionChatTokens" } },
+      },
+      priority = 110,
+    })
+  end
+end
+
+-- ACP 接続イベント・送信イベントを監視し、使用量の記録と表示を更新する
+function M.setup()
+  local group = vim.api.nvim_create_augroup("PiChatUsage", { clear = true })
+
+  -- メッセージ送信直前の累計値をターン開始基準として記録する
+  vim.api.nvim_create_autocmd("User", {
+    group = group,
+    pattern = "CodeCompanionChatSubmitted",
+    callback = function(ev)
+      local bufnr = ev.data and ev.data.bufnr
+      local conn = bufnr and buf_connections[bufnr]
+      local last = conn and usage[conn]
+      if conn and last and last.session_id == conn.session_id and last.update then
+        turn_baseline[conn] = {
+          session_id = conn.session_id,
+          used = last.update.used or 0,
+          usd = extract_usd(last.update) or 0,
+        }
+      end
+    end,
+  })
+
+  -- 応答完了時に winbar を再描画する（Copilot など ACP 以外のトークン数更新も反映）
+  vim.api.nvim_create_autocmd("User", {
+    group = group,
+    pattern = "CodeCompanionChatDone",
+    callback = function(ev)
+      local bufnr = ev.data and ev.data.bufnr
+      if bufnr then
+        redraw_chat_winbar(bufnr)
+      end
+    end,
+  })
+
+  -- ACP 接続時に usage_update をフックして累計値と winbar を最新化する
+  vim.api.nvim_create_autocmd("User", {
+    group = group,
+    pattern = "CodeCompanionACPConnected",
+    callback = function(ev)
+      patch_token_display()
+      local bufnr = ev.data and ev.data.bufnr
+      local chat = bufnr and require("codecompanion").buf_get_chat(bufnr)
+      local adapter = chat and chat.adapter
+      local conn = chat and chat.acp_connection
+      -- ACP アダプター以外、またはすでにフック済みの接続はスキップする
+      if not conn or not adapter or adapter.type ~= "acp" then
+        return
+      end
+      buf_connections[bufnr] = conn
+      if connections[adapter] == conn then
+        return
+      end
+      connections[adapter] = conn
+
+      -- CodeCompanion はトークンフォーマッターに `used` のみを渡すため、
+      -- ディスパッチ処理は変えずにこの Pi 接続から他の usage 項目を取得する。
+      local dispatch = conn.handle_incoming_request_or_notification
+      function conn:handle_incoming_request_or_notification(message)
+        local params = type(message) == "table" and message.method == "session/update" and message.params
+        local update = type(params) == "table" and params.update
+        -- 現在セッションの有効な usage_update だけを最新値として保持する
+        if self.session_id and type(update) == "table" and params.sessionId == self.session_id
+          and update.sessionUpdate == "usage_update" and type(update.used) == "number"
+          and type(update.size) == "number" and update.size > 0
+        then
+          usage[self] = { session_id = params.sessionId, update = update }
+          -- セッション切り替え直後・復元直後の初回値があれば基準値を初期化する
+          local base = turn_baseline[self]
+          if not base or base.session_id ~= params.sessionId then
+            turn_baseline[self] = {
+              session_id = params.sessionId,
+              used = update.used,
+              usd = extract_usd(update) or 0,
+            }
+          end
+          -- 右上（winbar）の累計・使用率をリアルタイムに再描画する
+          redraw_chat_winbar(bufnr)
+        end
+        return dispatch(self, message)
+      end
+    end,
+  })
+end
+
+return M

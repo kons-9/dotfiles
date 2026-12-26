@@ -1,16 +1,24 @@
 local spec = {
     {
         "nvim-telescope/telescope.nvim",
-        tag = "0.1.8",
+        -- Neovim 0.13 + 新 nvim-treesitter 対応（ft_to_lang 廃止対応）のため v0.2.2 を使用
+        tag = "v0.2.2",
         dependencies = { "nvim-lua/plenary.nvim" },
         config = function()
+            local actions = require("telescope.actions")
             require("telescope").setup({
                 defaults = {
                     mappings = {
+                        -- インサートモード時の操作（<C-[> でもそのまま閉じられるようにする）
                         i = {
-                            ["<C-j>"] = require("telescope.actions").move_selection_next,
-                            ["<C-k>"] = require("telescope.actions").move_selection_previous,
-                            ["<C-e>"] = require("telescope.actions").close,
+                            ["<C-j>"] = actions.move_selection_next,
+                            ["<C-k>"] = actions.move_selection_previous,
+                            ["<C-e>"] = actions.close,
+                            ["<C-[>"] = actions.close,
+                        },
+                        -- ノーマルモード時も keymapping.lua の <C-[> に邪魔されず閉じられるようにする
+                        n = {
+                            ["<C-[>"] = actions.close,
                         },
                     },
                 },
@@ -214,48 +222,6 @@ local spec = {
             },
         },
     },
-    {
-        "jvgrootveld/telescope-zoxide",
-        dependencies = { "nvim-telescope/telescope.nvim" },
-        config = function()
-            require("telescope").load_extension("zoxide")
-        end,
-        keys = {
-            {
-                "<leader>ffz",
-                '<cmd>lua require("telescope").extensions.zoxide.list{}<cr>',
-                desc = "Find zoxide",
-                mode = "n"
-            },
-            {
-                "<leader><leader>fz",
-                '<cmd>lua require("telescope").extensions.zoxide.list{}<cr>',
-                desc = "Find zoxide",
-                mode = "n",
-            },
-        },
-    },
-    {
-        "kdheepak/lazygit.nvim",
-        dependencies = { "nvim-telescope/telescope.nvim" },
-        config = function()
-            require("telescope").load_extension("lazygit")
-        end,
-        keys = {
-            {
-                "<leader>fgl",
-                '<cmd>lua require("telescope").extensions.lazygit.lazygit{}<cr>',
-                desc = "Find lazygit",
-                mode = "n",
-            },
-            {
-                "<leader><leader>lg",
-                '<cmd>lua require("telescope").extensions.lazygit.lazygit{}<cr>',
-                desc = "Find lazygit",
-                mode = "n",
-            },
-        },
-    }
 }
 
 return spec

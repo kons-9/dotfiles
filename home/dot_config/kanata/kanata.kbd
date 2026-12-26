@@ -1,0 +1,17 @@
+;; kanata configuration (cross-platform: Linux / Windows)
+;; Migrated from home/dot_config/xremap/config.yml modmap
+;;
+;; Note: If kana/henk/mhnk do not match your keyboard on Windows/Linux,
+;; run `kanata --debug` to inspect the exact key names emitted by your device.
+
+(defcfg
+  process-unmapped-keys yes
+)
+
+(defsrc
+  grv  caps  mhnk  henk  kana
+)
+
+(deflayer base
+  esc  lctl  lmet  grv   esc
+)
