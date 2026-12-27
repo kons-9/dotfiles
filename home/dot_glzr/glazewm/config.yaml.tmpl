@@ -1,21 +1,25 @@
-# GlazeWM v3 configuration
-# Aligned with Sway keybindings (Alt modifier, Alacritty terminal)
+# Windows のタイル型ウィンドウ管理。Sway と操作を揃えるため Alt を修飾キーにする。
 
 general:
+  # 起動・終了・再読み込み時に追加実行するコマンド。現在は空。
   startup_commands: []
   shutdown_commands: []
   config_reload_commands: []
   focus_follows_cursor: false
+  # 同じワークスペースを再選択しても前の画面へ戻さない。
   toggle_workspace_on_refocus: false
 
   cursor_jump:
+    # 画面間のフォーカス移動に合わせてポインターも移動する。
     enabled: true
     trigger: 'monitor_focus'
 
+  # 非表示のワークスペースは Windows の cloak で隠す。
   hide_method: 'cloak'
   show_all_in_taskbar: false
 
 gaps:
+  # 窓同士と画面端に余白を設け、境界を見分けやすくする。
   scale_with_dpi: true
   inner_gap: '6px'
   outer_gap:
@@ -25,16 +29,18 @@ gaps:
     left: '4px'
 
 window_effects:
+  # 枠は Tacky Borders が描画するため、GlazeWM 側は無効。
   focused_window:
     border:
-      enabled: true
-      color: '#89b4fa'
+      enabled: false
+      color: '#00e5ff'
   other_windows:
     border:
-      enabled: true
+      enabled: false
       color: '#45475a'
 
 window_behavior:
+  # 通常の新規ウィンドウはタイルに配置する。
   initial_state: 'tiling'
   state_defaults:
     floating:
@@ -45,6 +51,7 @@ window_behavior:
       shown_on_top: false
 
 workspaces:
+  # 数字キーで選ぶ作業領域。画面を固定せず、利用時に配置する。
   - name: '1'
   - name: '2'
   - name: '3'
@@ -56,6 +63,7 @@ workspaces:
   - name: '9'
 
 window_rules:
+  # バーや PiP などはタイルに取り込まず、アプリ側の配置を尊重する。
   - commands: ['ignore']
     match:
       - window_process: { equals: 'zebar' }
@@ -67,6 +75,7 @@ window_rules:
         window_title: { equals: 'Command Palette' }
 
 binding_modes:
+  # リサイズ中だけ H/J/K/L と矢印をサイズ調整に使う。
   - name: 'resize'
     keybindings:
       - commands: ['resize --width -2%']
@@ -81,7 +90,20 @@ binding_modes:
         bindings: ['escape', 'enter']
 
 keybindings:
-  # Basics
+  # Kanata の CapsLock + 左 Shift + H から Apex を起動する。
+  - commands: ['shell-exec powershell -NoProfile -File "{{ .chezmoi.homeDir }}/apex.ps1"']
+    bindings: ['f24']
+  # 隣の画面のワークスペースへフォーカスを移す。
+  - commands: ['focus --workspace-in-direction left']
+    bindings: ['alt+ctrl+left']
+  - commands: ['focus --workspace-in-direction right']
+    bindings: ['alt+ctrl+right']
+  # 選択中のワークスペースをウィンドウごと隣の画面へ移す。
+  - commands: ['move-workspace --direction left']
+    bindings: ['alt+ctrl+shift+left', 'alt+ctrl+shift+h']
+  - commands: ['move-workspace --direction right']
+    bindings: ['alt+ctrl+shift+right', 'alt+ctrl+shift+l']
+  # 端末起動、終了、設定再読み込み。
   - commands: ['shell-exec alacritty']
     bindings: ['alt+enter']
   - commands: ['close']
@@ -91,7 +113,7 @@ keybindings:
   - commands: ['wm-exit']
     bindings: ['alt+shift+e']
 
-  # Moving focus
+  # ウィンドウの選択を移す。Vim と矢印の両方で操作できる。
   - commands: ['focus --direction left']
     bindings: ['alt+h', 'alt+left']
   - commands: ['focus --direction right']
@@ -101,7 +123,7 @@ keybindings:
   - commands: ['focus --direction down']
     bindings: ['alt+j', 'alt+down']
 
-  # Moving windows
+  # Shift を加えて選択中のウィンドウ自体を移動する。
   - commands: ['move --direction left']
     bindings: ['alt+shift+h', 'alt+shift+left']
   - commands: ['move --direction right']
@@ -111,21 +133,23 @@ keybindings:
   - commands: ['move --direction down']
     bindings: ['alt+shift+j', 'alt+shift+down']
 
-  # Layout
+  # 配置方向・全画面・フローティングを切り替える。
   - commands: ['toggle-tiling-direction']
     bindings: ['alt+v']
   - commands: ['toggle-fullscreen']
     bindings: ['alt+f']
   - commands: ['toggle-floating --centered']
     bindings: ['alt+shift+space']
+  - commands: ['toggle-tiling']
+    bindings: ['alt+t']
   - commands: ['wm-cycle-focus']
     bindings: ['alt+space']
 
-  # Resize mode
+  # サイズ変更キーを一時的に有効化する。
   - commands: ['wm-enable-binding-mode --name resize']
     bindings: ['alt+r']
 
-  # Workspaces
+  # 番号ごとの作業領域を切り替える。
   - commands: ['focus --workspace 1']
     bindings: ['alt+1']
   - commands: ['focus --workspace 2']
@@ -145,7 +169,7 @@ keybindings:
   - commands: ['focus --workspace 9']
     bindings: ['alt+9']
 
-  # Move container to workspace and follow
+  # ウィンドウを移した後、そのワークスペースへ追従する。
   - commands: ['move --workspace 1', 'focus --workspace 1']
     bindings: ['alt+shift+1']
   - commands: ['move --workspace 2', 'focus --workspace 2']

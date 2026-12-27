@@ -1,17 +1,30 @@
-;; kanata configuration (cross-platform: Linux / Windows)
-;; Migrated from home/dot_config/xremap/config.yml modmap
-;;
-;; Note: If kana/henk/mhnk do not match your keyboard on Windows/Linux,
-;; run `kanata --debug` to inspect the exact key names emitted by your device.
+;; Kanata のキー割り当て（Windows / Linux 共通）
+;; コメントは ;; から行末まで有効。
+;; キー名が実際の入力と合わない場合は kanata --debug で確認する。
 
 (defcfg
-  process-unmapped-keys yes
+  ;; 未定義キーは原則そのまま OS に渡す。IME キーへの影響を減らすため。
+  process-unmapped-keys no
+  ;; Windows のキー状態同期による誤検出を避けるため、同期を無効化する。
+  ;; キーの押し残しが起きた場合は、この設定の見直しも必要。
+  windows-sync-keystates none
 )
 
+;; 入力キーと出力キーは、下の deflayer と同じ位置で対応する。
 (defsrc
-  grv  caps  mhnk  henk  kana
+  caps  kana  h  lctl  rctl  lsft
 )
 
 (deflayer base
-  esc  lctl  lmet  grv   esc
+  ;; CapsLock → 左 Ctrl、かな → Esc。
+  ;; H と左右 Ctrl はそのまま通し、下の組み合わせ変換に使用する。
+  lctl  esc   h  lctl  rctl  lsft
+)
+
+;; 左右どちらの Ctrl でも Ctrl+H を Backspace に変換する。
+(defoverrides
+  (lctl h) (bspc)
+  (rctl h) (bspc)
+  ;; CapsLock + 左 Shift + H で GlazeWM に Apex 起動を通知する。
+  (lctl lsft h) (f24)
 )

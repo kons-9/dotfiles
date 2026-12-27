@@ -1,3 +1,4 @@
+{{/* OS ごとに使わない設定を配置対象から外し、他環境の設定を上書きしない。 */}}
 {{- $isWSL := and (eq .chezmoi.os "linux") (contains "microsoft" (lower .chezmoi.kernel.osrelease)) -}}
 {{- $isNativeLinux := and (eq .chezmoi.os "linux") (not $isWSL) -}}
 {{- $isWindows := eq .chezmoi.os "windows" -}}
@@ -15,15 +16,16 @@
 
 # Native Linux only (exclude WSL and Windows)
 {{ if not $isNativeLinux }}
-.config/xremap
-.config/systemd
 .config/sway
 {{ end }}
 
 # Windows only
 {{ if not $isWindows }}
 AppData
+.config/tacky-borders
 wezterm.ahk
+pointer.ahk
+apex.ps1
 .glzr
 {{ end }}
 
