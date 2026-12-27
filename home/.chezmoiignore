@@ -25,6 +25,7 @@ AppData
 .config/tacky-borders
 wezterm.ahk
 pointer.ahk
+apex.ps1
 .glzr
 {{ end }}
 

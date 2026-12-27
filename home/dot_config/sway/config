@@ -74,6 +74,12 @@ bindsym $mod+Shift+Down move down
 bindsym $mod+Shift+Up move up
 bindsym $mod+Shift+Right move right
 
+# 選択中の作業領域を、窓ごと隣の画面へ移す。
+bindsym $mod+Control+Shift+h move workspace to output left
+bindsym $mod+Control+Shift+l move workspace to output right
+bindsym $mod+Control+Shift+Left move workspace to output left
+bindsym $mod+Control+Shift+Right move workspace to output right
+
 # 作業領域を切り替え、Shift を加えると窓も移動する。
 bindsym $mod+1 workspace number 1
 bindsym $mod+2 workspace number 2
