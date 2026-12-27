@@ -6,7 +6,7 @@
 
 - `home/` — chezmoi のソースルート（`.chezmoiroot` で指定）。標準の `~/.config` を使用
   - `dot_config/mise/config.toml` — CLI・言語ランタイム定義
-  - `dot_config/{nvim,zsh,tmux,wezterm,alacritty,git,Code,xremap,systemd,python}` — 各種設定
+  - `dot_config/{nvim,zsh,tmux,wezterm,alacritty,git,Code,kanata,python}` — 各種設定
   - `AppData/`, `wezterm.ahk` — Windows 専用設定（`.chezmoiignore` で OS 別に制御）
 - `initialize/` — OS 別の最小パッケージ + `chezmoi` / `mise` 導入スクリプト
 - `minimal/` — 最小限の bash / vim 環境
@@ -19,12 +19,6 @@
 ```bash
 bash initialize/linux.sh
 make init
-```
-
-xremap を有効化する場合（任意）:
-
-```bash
-make xremap
 ```
 
 ### Windows (PowerShell)

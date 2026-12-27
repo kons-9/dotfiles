@@ -15,8 +15,6 @@
 
 # Native Linux only (exclude WSL and Windows)
 {{ if not $isNativeLinux }}
-.config/xremap
-.config/systemd
 .config/sway
 {{ end }}
 

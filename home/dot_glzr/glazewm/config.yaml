@@ -118,6 +118,8 @@ keybindings:
     bindings: ['alt+f']
   - commands: ['toggle-floating --centered']
     bindings: ['alt+shift+space']
+  - commands: ['toggle-tiling']
+    bindings: ['alt+t']
   - commands: ['wm-cycle-focus']
     bindings: ['alt+space']
 
