@@ -1,0 +1,124 @@
+# Tacky Borders が GlazeWM の代わりに選択枠を描画する。
+
+# 設定変更を監視して自動再読み込みする。調整のたびに再起動しなくて済む。
+watch_config_changes: True
+
+# 問題調査のためログを記録する。変更の反映には再起動が必要。
+enable_logging: True
+
+# CLI から実行中のアプリを操作できるようにする。
+enable_ipc_server: True
+
+# 枠の描画方式。V2 は影や発光にも対応する。
+rendering_backend: V2
+
+# すべてのウィンドウに適用する基本設定。
+global:
+
+  # 枠の太さ。単位はピクセル。
+  border_width: 5
+
+  # 枠を窓の端からずらす。負の値は内側へ寄せる。
+  border_offset: -1
+
+  # 枠の角丸。Auto はウィンドウに合わせる。
+  border_radius: Auto
+
+  # 枠を窓の上側に描画する。描画がちらつく場合は BelowWindow も試せる。
+  border_z_order: AboveWindow
+
+  # Windows が枠を表示する状態に合わせる。
+  follow_native_border: True
+
+  # 新しい窓の枠を表示するまでの待ち時間（ミリ秒）。
+  initialize_delay: 200
+
+  # 最小化から戻した際の待ち時間（ミリ秒）。
+  unminimize_delay: 150
+
+  # 選択中の枠をシアンにして見つけやすくする。
+  active_color: "#00e5ff"
+
+  # 非選択の枠を透明にする。末尾の 00 は透明度。
+  inactive_color: "#00000000"
+
+  # Komorebi の配置状態別の色。GlazeWM では無効のままにする。
+  komorebi_colors:
+    stack_color: "#e762b7"
+    monocle_color: "#62e793"
+    floating_color: "#f5f5a5"
+    enabled: False
+
+  # 枠のアニメーション設定。描画負荷を抑えるため現在は無効。
+  animations:
+    active:
+      - type: ReverseSpiral
+        duration: 1800
+        easing: Linear
+      - type: Fade
+        duration: 200
+        easing: EaseInOutQuad
+    inactive:
+      - type: Spiral
+        duration: 1800
+        easing: Linear
+      - type: Fade
+        duration: 200
+        easing: EaseInOutQuad
+    fps: 60
+    enabled: False
+
+  # 影や発光の設定。描画負荷を抑えるため現在は無効。
+  effects:
+    active:
+      - type: Shadow
+        blur: 2.0
+        spread: 0.0
+        opacity: 1.0
+        translation:
+          x: 0
+          y: 0
+      - type: Glow
+        blur: 8.0
+        spread: 0.0
+        opacity: 1.0
+    inactive:
+      - type: Shadow
+        blur: 2.0
+        spread: 0.0
+        opacity: 1.0
+        translation:
+          x: 0
+          y: 0
+      - type: Glow
+        blur: 8.0
+        spread: 0.0
+        opacity: 1.0
+    enabled: False
+
+# バーや PiP など、枠を表示しない対象を指定する。
+window_rules:
+  - match: Class
+    name: "Windows.UI.Core.CoreWindow"
+    enabled: False
+  - match: Class
+    name: "XamlExplorerHostIslandWindow"
+    enabled: False
+  - match: Process
+    name: "tacky-borders"
+    enabled: False
+  - match: Process
+    name: "zebar"
+    enabled: False
+  - match: Title
+    name: "komorebi-bar"
+    enabled: False
+  - match: Title
+    name: "keyviz"
+    enabled: False
+  - match: Title
+    name: "Picture-in-Picture"
+    enabled: False
+  - match: Process
+    name: "seelen-ui"
+    enabled: False
