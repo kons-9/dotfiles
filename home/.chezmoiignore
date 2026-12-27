@@ -1,16 +1,33 @@
+{{- $isWSL := and (eq .chezmoi.os "linux") (contains "microsoft" (lower .chezmoi.kernel.osrelease)) -}}
+{{- $isNativeLinux := and (eq .chezmoi.os "linux") (not $isWSL) -}}
+{{- $isWindows := eq .chezmoi.os "windows" -}}
+
 # Documentation files inside config directories
 .config/**/README.md
 
-{{ if ne .chezmoi.os "linux" }}
+# Linux (native + WSL) only
+{{ if $isWindows }}
 .zshenv
 .config/zsh
 .config/tmux
-.config/xremap
-.config/systemd
 .config/Code
 {{ end }}
 
-{{ if ne .chezmoi.os "windows" }}
+# Native Linux only (exclude WSL and Windows)
+{{ if not $isNativeLinux }}
+.config/xremap
+.config/systemd
+.config/sway
+{{ end }}
+
+# Windows only
+{{ if not $isWindows }}
 AppData
 wezterm.ahk
+.glzr
+{{ end }}
+
+# WSL: skip key remapper (runs on Windows host)
+{{ if $isWSL }}
+.config/kanata
 {{ end }}

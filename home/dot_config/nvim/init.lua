@@ -14,6 +14,7 @@ else
     require('abbreviation')
     require('options')
     require('keymapping')
+    require('plugin_usage').setup()
     require('lazydir')
     require('colors')
 end

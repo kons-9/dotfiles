@@ -3,7 +3,6 @@ local spec = {
         "folke/which-key.nvim",
         dependencies = {
             "nvim-tree/nvim-web-devicons",
-            "echasnovski/mini.nvim",
         },
         event = "VeryLazy",
         init = function()
@@ -21,6 +20,7 @@ local spec = {
                     { "<leader>c",         group = "CodeCompanion" },
                     { "<leader>d",         group = "Debug" },
                     { "<leader>f",         group = "Fuzzy Finder('telescope')" },
+                    { "<leader>fa",        group = "AI (CodeCompanion)" },
                     { "<leader>fc",        group = "Command" },
                     { "<leader>fe",        group = "Edit" },
                     { "<leader>ff",        group = "File" },
@@ -30,6 +30,7 @@ local spec = {
                     { "<leader>fs",        group = "Search" },
                     { "<leader>fx",        group = "etc" },
                     { "<leader>g",         group = "LSP GoTo" },
+                    { "<leader>h",         group = "Git Hunk" },
                     { "<leader>l",         group = "LSP etc" },
                     { "<leader>s",         group = "Session" },
                     { "<leader>t",         group = "tree" },
