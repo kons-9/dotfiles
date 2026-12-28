@@ -22,6 +22,7 @@
 # Windows only
 {{ if not $isWindows }}
 AppData
+.config/desktop/start-windows.ps1
 .config/tacky-borders
 wezterm.ahk
 pointer.ahk

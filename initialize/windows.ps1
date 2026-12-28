@@ -10,6 +10,7 @@ winget install --id glzr-io.glazewm -e --no-upgrade --accept-source-agreements -
 winget install --id DEVCOM.JetBrainsMonoNerdFont -e --no-upgrade --accept-source-agreements --accept-package-agreements
 & (Join-Path $PSScriptRoot 'tacky-borders.ps1')
 winget install --id AutoHotkey.AutoHotkey -e --no-upgrade --accept-source-agreements --accept-package-agreements
+& (Join-Path $PSScriptRoot 'desktop-startup.ps1')
 
 # mise の gh、pi などを PowerShell から実行できるようにする
 $miseShims = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'mise\shims'

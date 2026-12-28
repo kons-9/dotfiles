@@ -42,7 +42,8 @@ input type:keyboard {
 ### 自動起動：必要な常駐ツールだけ起動する
 # exec fcitx5 -d
 # exec mako
-exec kanata --cfg ~/.config/kanata/kanata.kbd
+# Sway の開始時に起動し、既存の Kanata があれば重複起動しない。
+exec sh -c 'export PATH="$HOME/.local/bin:$PATH"; pgrep -x kanata >/dev/null || exec kanata --cfg "$HOME/.config/kanata/kanata.kbd"'
 
 ### Key bindings
 # 端末・ランチャー・終了などの基本操作。
