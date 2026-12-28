@@ -11,6 +11,12 @@ winget install --id DEVCOM.JetBrainsMonoNerdFont -e --no-upgrade --accept-source
 & (Join-Path $PSScriptRoot 'tacky-borders.ps1')
 winget install --id AutoHotkey.AutoHotkey -e --no-upgrade --accept-source-agreements --accept-package-agreements
 & (Join-Path $PSScriptRoot 'desktop-startup.ps1')
+$desktopRunner = Join-Path $HOME '.config\desktop\start-windows.ps1'
+if (Test-Path $desktopRunner) {
+    & powershell.exe -NoProfile -File $desktopRunner
+} else {
+    Write-Host 'Desktop tools will start after chezmoi apply.'
+}
 
 # mise の gh、pi などを PowerShell から実行できるようにする
 $miseShims = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'mise\shims'
