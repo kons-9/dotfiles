@@ -1,6 +1,7 @@
 -- Pi の ACP チャット表示カスタマイズ:
 -- 1. winbar（累計トークン・使用率・コスト）と各返信直下の仮想行（1ターン増分）
 -- 2. pi-subagents ツール呼び出し行のサマリーへの agent · model 表示
+-- 3. チャット入力 split（codecompanion_chat_input）の高さ固定
 local M = {}
 
 local connections = setmetatable({}, { __mode = "kv" }) -- アダプター -> 接続（GC 対象になるよう弱参照）
@@ -250,11 +251,79 @@ local function patch_subagent_tool_display()
   end
 end
 
+local function get_input_height()
+  local ok, cc_config = pcall(require, "codecompanion.config")
+  local height = ok
+    and cc_config.display
+    and cc_config.display.chat
+    and cc_config.display.chat.input
+    and cc_config.display.chat.input.height
+  return type(height) == "number" and height >= 1 and height or nil
+end
+
+local function patch_input_height()
+  local ok, input_ui = pcall(require, "codecompanion.interactions.chat.ui.input")
+  if not ok or input_ui._pi_fixed_height_patched then
+    return
+  end
+  input_ui._pi_fixed_height_patched = true
+
+  -- チャット終了時やレイアウト変更時の一時的な高さ変化を次回オープンへ引き継がない
+  input_ui._remember_height = function(self)
+    local height = get_input_height()
+    if height then
+      self.height = height
+    end
+  end
+end
+
 -- ACP 接続イベント・送信イベントを監視し、使用量・コストと subagent モデル表示を更新する
 function M.setup()
   patch_token_display()
   patch_subagent_tool_display()
+  patch_input_height()
   local group = vim.api.nvim_create_augroup("PiChatDisplay", { clear = true })
+
+  -- botright split（ToggleTerm 等）の開閉や端末リサイズで winfixheight でも崩れる入力欄の高さを戻す
+  local restoring_input_height = false
+  local function restore_input_height(wins)
+    if restoring_input_height then
+      return
+    end
+    local target = get_input_height()
+    if not target then
+      return
+    end
+    restoring_input_height = true
+    pcall(function()
+      for _, win in ipairs(wins) do
+        if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_config(win).relative == "" then
+          local buf = vim.api.nvim_win_get_buf(win)
+          if vim.bo[buf].filetype == "codecompanion_chat_input" and vim.api.nvim_win_get_height(win) ~= target then
+            pcall(vim.api.nvim_win_set_height, win, target)
+          end
+        end
+      end
+    end)
+    restoring_input_height = false
+  end
+
+  vim.api.nvim_create_autocmd("WinResized", {
+    group = group,
+    callback = function()
+      local wins = vim.v.event and vim.v.event.windows
+      if type(wins) == "table" then
+        restore_input_height(wins)
+      end
+    end,
+  })
+
+  vim.api.nvim_create_autocmd("VimResized", {
+    group = group,
+    callback = function()
+      restore_input_height(vim.api.nvim_tabpage_list_wins(0))
+    end,
+  })
 
   -- メッセージ送信直前の累計値をターン開始基準として記録する
   vim.api.nvim_create_autocmd("User", {
