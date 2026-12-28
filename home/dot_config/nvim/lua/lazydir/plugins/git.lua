@@ -2,7 +2,7 @@ local spec = {
     {
         -- 普段の編集バッファの左端に Git 変更箇所を常時表示する
         "lewis6991/gitsigns.nvim",
-        event = { "BufReadPre", "BufNewFile" },
+        event = "VeryLazy",
         init = function()
             -- AI や外部ツールによるファイル変更を自動でバッファへ反映する
             vim.o.autoread = true

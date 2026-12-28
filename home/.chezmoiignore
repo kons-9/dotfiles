@@ -17,12 +17,16 @@
 # Native Linux only (exclude WSL and Windows)
 {{ if not $isNativeLinux }}
 .config/sway
+.config/git
 {{ end }}
 
 # Windows only
 {{ if not $isWindows }}
 AppData
+bin/tmux.cmd
 .config/desktop/start-windows.ps1
+.config/desktop/watch-kanata.ps1
+.config/wezterm/shell.ps1
 .config/tacky-borders
 wezterm.ahk
 pointer.ahk

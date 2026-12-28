@@ -90,9 +90,6 @@ binding_modes:
         bindings: ['escape', 'enter']
 
 keybindings:
-  # Kanata の CapsLock + 左 Shift + H から Apex を起動する。
-  - commands: ['shell-exec powershell -NoProfile -File "{{ .chezmoi.homeDir }}/apex.ps1"']
-    bindings: ['f24']
   # 隣の画面のワークスペースへフォーカスを移す。
   - commands: ['focus --workspace-in-direction left']
     bindings: ['alt+ctrl+left']
@@ -103,8 +100,13 @@ keybindings:
     bindings: ['alt+ctrl+shift+left', 'alt+ctrl+shift+h']
   - commands: ['move-workspace --direction right']
     bindings: ['alt+ctrl+shift+right', 'alt+ctrl+shift+l']
+  # 上下・斜めに配置したモニターでは、左右だけで移動先が見つからない場合がある。
+  - commands: ['move-workspace --direction up']
+    bindings: ['alt+ctrl+shift+up', 'alt+ctrl+shift+k']
+  - commands: ['move-workspace --direction down']
+    bindings: ['alt+ctrl+shift+down', 'alt+ctrl+shift+j']
   # 端末起動、終了、設定再読み込み。
-  - commands: ['shell-exec alacritty']
+  - commands: ['shell-exec wezterm-gui start']
     bindings: ['alt+enter']
   - commands: ['close']
     bindings: ['alt+shift+q']

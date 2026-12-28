@@ -1,12 +1,9 @@
 local spec = {
     {
-        "github/copilot.vim",
+        "nvim-treesitter/nvim-treesitter",
+        build = ":TSUpdate",
         config = function()
-            vim.cmd [[
-        let g:copilot_filetypes = {
-          \ '*': v:true,
-          \ }
-      ]]
+            require("nvim-treesitter").install({ "yaml" })
         end,
     },
     {
@@ -55,10 +52,6 @@ local spec = {
             "nvim-lua/plenary.nvim",
             "nvim-treesitter/nvim-treesitter",
         },
-        init = function()
-            require("pi_sessions").setup()
-            require("pi_usage").setup()
-        end,
         cmd = {
             "CodeCompanion",
             "CodeCompanionChat",
@@ -67,128 +60,88 @@ local spec = {
             "CodeCompanionCodeReview",
         },
         keys = {
+            {
+                "ga",
+                function()
+                    local config = require("codecompanion.config")
+                    if not config.can_send_code() then
+                        vim.notify("CodeCompanion: コードの共有が無効です", vim.log.levels.WARN)
+                        return
+                    end
+                    local context = require("codecompanion.utils.context").get(vim.api.nvim_get_current_buf())
+                    if not context.is_visual or not context.lines or #context.lines == 0 then
+                        return
+                    end
+                    local cc = require("codecompanion")
+                    local chat = cc.last_chat() or cc.chat({ stop_context_insertion = true })
+                    if not chat then
+                        return
+                    end
+                    chat.buffer_context = context
+                    chat.ui:open()
+
+                    local reference = require("codecompanion.triggers").mappings.editor_context .. "{selection}"
+                    local input = chat.ui.input
+                    if not input or not input:get_prompt():find(reference, 1, true) then
+                        chat.prompt:add({ content = reference .. " " })
+                    end
+                    if input and input:is_visible() then
+                        input:focus()
+                    end
+                end,
+                mode = "x",
+                desc = "Reference Selection in CodeCompanion Chat",
+            },
             { "<leader>cc", "<cmd>CodeCompanionChat Toggle<CR>", mode = { "n", "v" }, desc = "CodeCompanion Chat" },
             { "<leader>cn", "<cmd>CodeCompanionChat<CR>",        mode = { "n", "v" }, desc = "CodeCompanion New Chat" },
             {
                 "<leader>cs",
                 function()
-                    require("pi_sessions").open()
+                    require("lazydir.plugins.llm.session").open()
                 end,
                 mode = "n",
                 desc = "Pi Sessions",
             },
-            { "<leader>ca",  "<cmd>CodeCompanionActions<CR>", mode = { "n", "v" }, desc = "CodeCompanion Actions" },
-            { "<leader>ci",  "<cmd>CodeCompanion<CR>",        mode = { "n", "v" }, desc = "CodeCompanion Inline" },
-            { "<leader>cr",  "<cmd>CodeCompanionCodeReview<CR>", mode = "n", desc = "CodeCompanion Review" },
+            { "<leader>ca",  "<cmd>CodeCompanionActions<CR>",            mode = { "n", "v" }, desc = "CodeCompanion Actions" },
+            { "<leader>ci",  "<cmd>CodeCompanion<CR>",                   mode = { "n", "v" }, desc = "CodeCompanion Inline" },
+            { "<leader>cr",  "<cmd>CodeCompanionCodeReview<CR>",         mode = "n",          desc = "CodeCompanion Review" },
             { "<leader>cm",  "<cmd>CodeCompanionCodeReview Comment<CR>", mode = { "n", "v" }, desc = "CodeCompanion Review Comment" },
-            { "<leader>faa", "<cmd>CodeCompanionActions<CR>", mode = { "n", "v" }, desc = "CodeCompanion Actions" },
-            {
-                "<leader>fac",
-                function()
-                    local pickers = require("telescope.pickers")
-                    local finders = require("telescope.finders")
-                    local conf = require("telescope.config").values
-                    local actions = require("telescope.actions")
-                    local action_state = require("telescope.actions.state")
-                    local cc = require("codecompanion")
-
-                    local entries = {}
-                    for _, bufnr in ipairs(vim.api.nvim_list_bufs()) do
-                        if vim.api.nvim_buf_is_valid(bufnr) and vim.bo[bufnr].filetype == "codecompanion" then
-                            local name = vim.api.nvim_buf_get_name(bufnr)
-                            local title = name ~= "" and vim.fn.fnamemodify(name, ":t") or ("Chat #" .. bufnr)
-                            table.insert(entries, { bufnr = bufnr, title = title })
-                        end
-                    end
-
-                    if #entries == 0 then
-                        vim.notify("No open CodeCompanion chats", vim.log.levels.INFO)
-                        return
-                    end
-
-                    pickers.new({}, {
-                        prompt_title = "CodeCompanion Open Chats",
-                        finder = finders.new_table({
-                            results = entries,
-                            entry_maker = function(entry)
-                                return {
-                                    value = entry,
-                                    display = string.format("[%d] %s", entry.bufnr, entry.title),
-                                    ordinal = entry.title .. " " .. tostring(entry.bufnr),
-                                }
-                            end,
-                        }),
-                        sorter = conf.generic_sorter({}),
-                        attach_mappings = function(prompt_bufnr)
-                            actions.select_default:replace(function()
-                                actions.close(prompt_bufnr)
-                                local selection = action_state.get_selected_entry()
-                                if not selection then
-                                    return
-                                end
-                                local bufnr = selection.value.bufnr
-                                local chat = cc.buf_get_chat(bufnr)
-                                if chat and chat.ui and chat.ui.open then
-                                    chat.ui:open()
-                                else
-                                    vim.api.nvim_set_current_buf(bufnr)
-                                end
-                            end)
-                            return true
-                        end,
-                    }):find()
-                end,
-                mode = "n",
-                desc = "CodeCompanion Open Chats",
-            },
-            {
-                "<leader>fas",
-                function()
-                    require("pi_sessions").open()
-                end,
-                mode = "n",
-                desc = "Pi Sessions",
-            },
         },
         config = function(_, opts)
-            require("codecompanion").setup(opts)
+            require("lazydir.plugins.llm.display").setup()
 
-            -- pi-acp は ACP の configOptions で未設定の description に JSON の null（vim.NIL）を返すため、
-            -- `/acp_session_options` の文字列連結でエラーになるのを防ぐために vim.NIL を除去する。
-            local acp = require("codecompanion.acp")
-            if not acp._pi_strip_nil_patched then
-                acp._pi_strip_nil_patched = true
-                local orig_apply = acp._apply_config_options
-                local function strip_vim_nil(t)
-                    if type(t) ~= "table" then
-                        return t
+            local notify = require("notify").show
+            vim.api.nvim_create_autocmd("User", {
+                group = vim.api.nvim_create_augroup("CodeCompanionNotify", { clear = true }),
+                pattern = "CodeCompanionChatCreated",
+                callback = function(ev)
+                    local chat = require("codecompanion").buf_get_chat(ev.data.bufnr)
+                    if chat then
+                        chat:add_callback("on_completed", function(_, result)
+                            if result.status == "success" and not result.error then
+                                notify("応答が完了しました", "CodeCompanion")
+                            end
+                        end)
                     end
-                    for k, v in pairs(t) do
-                        if v == vim.NIL then
-                            t[k] = nil
-                        elseif type(v) == "table" then
-                            strip_vim_nil(v)
-                        end
-                    end
-                    return t
-                end
-                acp._apply_config_options = function(self, config_options)
-                    return orig_apply(self, strip_vim_nil(config_options))
-                end
-            end
+                end,
+            })
+
+            require("codecompanion").setup(opts)
+            require("lazydir.plugins.llm.patch").setup()
         end,
         opts = {
             opts = {
                 language = "Japanese",
             },
             display = {
+                action_palette = { provider = "telescope", opts = {} },
                 chat = {
-                    token_count = require("pi_usage").format,
+                    token_count = require("lazydir.plugins.llm.display").format,
                     title = {
                         position = "winbar",
                         text = {
                             -- 右上の winbar に model/effort と累計トークン・コストを表示する
-                            winbar = require("pi_usage").format_winbar,
+                            winbar = require("lazydir.plugins.llm.display").format_winbar,
                         },
                     },
                     input = {
@@ -205,7 +158,7 @@ local spec = {
                             number = false,
                             relativenumber = false,
                             signcolumn = "no",
-                            conceallevel = 2,
+                            conceallevel = 0, -- 修正版の stable が出るまでの回避策
                         },
                     },
                     show_header_separator = false,
@@ -270,14 +223,15 @@ local spec = {
                     end,
                 },
             },
+            prompt_library = require("lazydir.plugins.llm.prompts"),
             interactions = {
                 chat = {
                     adapter = "pi",
                     slash_commands = {
-                        -- /acp_session_options を Pi に送信せずローカルで開くためのキーマップ
+                        -- チャット／入力欄で ACP 設定をローカルに開く（Pi へ送信しない）
                         ["acp_session_options"] = {
                             keymaps = {
-                                modes = { n = "gO" },
+                                modes = { n = { "gO", "<leader>co" } },
                             },
                         },
                     },

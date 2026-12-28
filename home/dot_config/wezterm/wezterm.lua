@@ -20,6 +20,7 @@ helper('startup', config)
 helper('title', config)
 helper('ime', config)
 helper('colors', config)
+helper('status', config)
 
 helper('local_config', config)
 

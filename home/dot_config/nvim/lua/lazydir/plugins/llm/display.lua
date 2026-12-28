@@ -1,9 +1,9 @@
--- Pi の ACP 接続からトークン使用量・コストを取得し、
--- winbar（累計）と各返信の次の行（1ターンあたりの増分）に表示するモジュール
+-- Pi の ACP チャット表示カスタマイズ:
+-- 1. winbar（累計トークン・使用率・コスト）と各返信直下の仮想行（1ターン増分）
+-- 2. pi-subagents ツール呼び出し行のサマリーへの agent · model 表示
 local M = {}
 
 local connections = setmetatable({}, { __mode = "kv" }) -- アダプター -> 接続（GC 対象になるよう弱参照）
-local buf_connections = setmetatable({}, { __mode = "v" }) -- bufnr -> 接続
 local usage = setmetatable({}, { __mode = "k" }) -- 接続 -> 最新の usage_update
 local turn_baseline = setmetatable({}, { __mode = "k" }) -- 接続 -> ターン開始時点の { session_id, used, usd }
 
@@ -52,12 +52,44 @@ local function redraw_chat_winbar(bufnr)
     return
   end
   vim.schedule(function()
-    for _, win in ipairs(vim.api.nvim_list_wins()) do
-      if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_buf(win) == bufnr then
-        pcall(vim.api.nvim__redraw, { win = win, winbar = true })
+    local cc = package.loaded.codecompanion
+    local chat = cc and cc.buf_get_chat(bufnr)
+    if chat and chat.ui then
+      local ok, title_ui = pcall(require, "codecompanion.interactions.chat.ui.title")
+      if ok and type(title_ui.refresh) == "function" then
+        pcall(title_ui.refresh, chat.ui)
       end
     end
   end)
+end
+
+-- pi-subagents の実行結果から agent · model ラベル配列を作る
+local function subagent_labels(results)
+  local items, seen = {}, {}
+  if type(results) ~= "table" then
+    return items
+  end
+  for _, result in ipairs(results) do
+    if type(result) == "table" and type(result.agent) == "string" and type(result.model) == "string" then
+      local agent, model = result.agent, result.model
+      if agent ~= "" and model ~= "" and not (agent .. model):find("%c") then
+        local label = agent .. " · " .. model
+        if not seen[label] then
+          table.insert(items, label)
+          seen[label] = true
+        end
+      end
+    end
+  end
+  return items
+end
+
+local function subagent_tool_labels(call)
+  if type(call) ~= "table" or type(call.title) ~= "string" or not call.title:match("^subagent[_%w]*$") then
+    return {}
+  end
+  local details = type(call.rawOutput) == "table" and call.rawOutput.details
+  return subagent_labels(type(details) == "table" and details.results)
 end
 
 -- 右上（winbar）用のステータス文字列を組み立てる
@@ -88,10 +120,14 @@ function M.format_winbar(metadata)
   -- ACP 接続のときだけ metadata から対応する接続の最新 usage_update を引く
   local conn
   if metadata and metadata.adapter and metadata.adapter.type == "acp" then
-    for bufnr, meta in pairs(_G.codecompanion_chat_metadata or {}) do
-      if meta == metadata then
-        conn = buf_connections[bufnr]
-        break
+    local cc = package.loaded.codecompanion
+    if cc then
+      for bufnr, meta in pairs(_G.codecompanion_chat_metadata or {}) do
+        if meta == metadata then
+          local chat = cc.buf_get_chat(bufnr)
+          conn = chat and chat.acp_connection
+          break
+        end
       end
     end
   end
@@ -122,7 +158,7 @@ function M.format(tokens, adapter)
   local conn = adapter and connections[adapter]
   local last = conn and usage[conn]
   if not conn or not last or last.session_id ~= conn.session_id or not last.update then
-    return string.format("+%s tokens", format_tokens_short(tokens))
+    return string.format("%s tokens", format_tokens_short(tokens))
   end
 
   local cur_used = type(last.update.used) == "number" and last.update.used or tokens
@@ -194,9 +230,31 @@ local function patch_token_display()
   end
 end
 
--- ACP 接続イベント・送信イベントを監視し、使用量の記録と表示を更新する
+local function patch_subagent_tool_display()
+  if M._subagent_patched then
+    return
+  end
+  M._subagent_patched = true
+
+  local formatter = require("codecompanion.interactions.chat.acp.formatters")
+  local format_tool = formatter.tool_message
+  formatter.tool_message = function(opts)
+    local message = format_tool(opts)
+    if opts.adapter.name == "pi" then
+      local models = subagent_tool_labels(opts.tool_call)
+      if #models > 0 then
+        message.summary = "Subagent: " .. table.concat(models, " | ")
+      end
+    end
+    return message
+  end
+end
+
+-- ACP 接続イベント・送信イベントを監視し、使用量・コストと subagent モデル表示を更新する
 function M.setup()
-  local group = vim.api.nvim_create_augroup("PiChatUsage", { clear = true })
+  patch_token_display()
+  patch_subagent_tool_display()
+  local group = vim.api.nvim_create_augroup("PiChatDisplay", { clear = true })
 
   -- メッセージ送信直前の累計値をターン開始基準として記録する
   vim.api.nvim_create_autocmd("User", {
@@ -204,26 +262,26 @@ function M.setup()
     pattern = "CodeCompanionChatSubmitted",
     callback = function(ev)
       local bufnr = ev.data and ev.data.bufnr
-      local conn = bufnr and buf_connections[bufnr]
-      local last = conn and usage[conn]
-      if conn and last and last.session_id == conn.session_id and last.update then
+      local cc = package.loaded.codecompanion
+      local chat = bufnr and cc and cc.buf_get_chat(bufnr)
+      local conn = chat and chat.acp_connection
+      if not conn or not conn.session_id then
+        return
+      end
+      local last = usage[conn]
+      if last and last.session_id == conn.session_id and last.update then
         turn_baseline[conn] = {
           session_id = conn.session_id,
           used = last.update.used or 0,
           usd = extract_usd(last.update) or 0,
         }
-      end
-    end,
-  })
-
-  -- 応答完了時に winbar を再描画する（Copilot など ACP 以外のトークン数更新も反映）
-  vim.api.nvim_create_autocmd("User", {
-    group = group,
-    pattern = "CodeCompanionChatDone",
-    callback = function(ev)
-      local bufnr = ev.data and ev.data.bufnr
-      if bufnr then
-        redraw_chat_winbar(bufnr)
+      else
+        -- 新規セッションの1ターン目は 0 を基準値にし、初回 usage_update の増分が +0 にならないようにする
+        turn_baseline[conn] = {
+          session_id = conn.session_id,
+          used = 0,
+          usd = 0,
+        }
       end
     end,
   })
@@ -233,7 +291,6 @@ function M.setup()
     group = group,
     pattern = "CodeCompanionACPConnected",
     callback = function(ev)
-      patch_token_display()
       local bufnr = ev.data and ev.data.bufnr
       local chat = bufnr and require("codecompanion").buf_get_chat(bufnr)
       local adapter = chat and chat.adapter
@@ -242,7 +299,6 @@ function M.setup()
       if not conn or not adapter or adapter.type ~= "acp" then
         return
       end
-      buf_connections[bufnr] = conn
       if connections[adapter] == conn then
         return
       end

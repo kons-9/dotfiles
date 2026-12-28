@@ -16,33 +16,19 @@ function M.keymap(mode, key, result, opts, lazy_nvim)
     return vim.tbl_extend("force", { key, result, mode = mode }, opts)
 end
 
--- args contains augroup and autocmds
-function M.make_autocmds(args)
-    if args.augroup then
-        vim.api.nvim_create_augroup(args.augroup, { clear = true })
-    end
-    for _, v in ipairs(args.autocmds) do
-        local event = v.event
-        local opts = v.opts
-
-        if args.augroup then
-            opts.group = args.augroup
-        end
-        vim.api.nvim_create_autocmd(event, opts)
-    end
+function M.is_windows()
+    local uv = vim.uv or vim.loop
+    return (uv.os_uname().sysname or ""):lower():find("windows", 1, true) ~= nil
 end
 
-function M.safe_require(module, callback)
-    local ok, safe_module = pcall(require, module)
-    if ok then
-        if callback then
-            callback(safe_module)
-        end
-    else
-        print("Error loading module " .. module)
+function M.normalize_path(p)
+    if type(p) ~= "string" or p == "" then
+        return ""
     end
-    return ok, safe_module
+    local norm = vim.fs.normalize(p)
+    return M.is_windows() and norm:lower() or norm
 end
 
 _G["utils"] = M
 _G["g"] = vim.g
+return M

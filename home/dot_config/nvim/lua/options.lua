@@ -49,24 +49,16 @@ vim.opt.whichwrap = "b,s,h,l,<,>,[,],~"
 vim.opt.relativenumber = true
 vim.opt.number = true
 
-utils.make_autocmds({
-    augroup = "numbertoggle",
-    autocmds = {
-        {
-            event = { "BufEnter", "FocusGained", "InsertLeave", "WinEnter" },
-            opts = {
-                pattern = "*",
-                command = 'if &nu && mode() != "i" | set rnu   | endif',
-            },
-        },
-        {
-            event = { "BufLeave", "FocusLost", "InsertEnter", "WinLeave" },
-            opts = {
-                pattern = "*",
-                command = "if &nu | set nornu | endif",
-            },
-        },
-    },
+local numbertoggle = vim.api.nvim_create_augroup("numbertoggle", { clear = true })
+vim.api.nvim_create_autocmd({ "BufEnter", "FocusGained", "InsertLeave", "WinEnter" }, {
+    group = numbertoggle,
+    pattern = "*",
+    command = 'if &nu && mode() != "i" | set rnu   | endif',
+})
+vim.api.nvim_create_autocmd({ "BufLeave", "FocusLost", "InsertEnter", "WinLeave" }, {
+    group = numbertoggle,
+    pattern = "*",
+    command = "if &nu | set nornu | endif",
 })
 
 vim.opt.cursorline = true
@@ -78,49 +70,32 @@ vim.opt.wildchar = ("\t"):byte()
 vim.opt.wildmode = "full"
 
 -- spell checker
-utils.make_autocmds({
-    augroup = "spell",
-    autocmds = {
-        {
-            event = "FileType",
-            opts = {
-                pattern = { "markdown", "text", "gitcommit" },
-                command = "setlocal spell spelllang=en,cjk",
-            },
-        },
-    },
+local spell = vim.api.nvim_create_augroup("spell", { clear = true })
+vim.api.nvim_create_autocmd("FileType", {
+    group = spell,
+    pattern = { "markdown", "text", "gitcommit" },
+    command = "setlocal spell spelllang=en,cjk",
 })
 
-utils.make_autocmds({
-    augroup = "filetype",
-    autocmds = {
-        {
-            event = { "BufNewFile", "BufRead" },
-            opts = {
-                pattern = { "*.mak", "*.mk", "Makefile", "makefile", "Makefile.*", "makefile.*" },
-                callback = function()
-                    local bufnr = vim.api.nvim_get_current_buf()
-                    vim.bo[bufnr].filetype = "make"
-                end,
-            },
-        },
-        {
-            event = "FileType",
-            opts = {
-                pattern = "systemverilog",
-                callback = function()
-                    vim.bo.commentstring = "//%s"
-                end,
-            },
-        },
-        {
-            event = "FileType",
-            opts = {
-                pattern = "promela",
-                callback = function()
-                    vim.bo.commentstring = "/* %s */"
-                end,
-            },
-        },
-    },
+local filetype = vim.api.nvim_create_augroup("filetype", { clear = true })
+vim.api.nvim_create_autocmd({ "BufNewFile", "BufRead" }, {
+    group = filetype,
+    pattern = { "*.mak", "*.mk", "Makefile", "makefile", "Makefile.*", "makefile.*" },
+    callback = function()
+        vim.bo[vim.api.nvim_get_current_buf()].filetype = "make"
+    end,
+})
+vim.api.nvim_create_autocmd("FileType", {
+    group = filetype,
+    pattern = "systemverilog",
+    callback = function()
+        vim.bo.commentstring = "//%s"
+    end,
+})
+vim.api.nvim_create_autocmd("FileType", {
+    group = filetype,
+    pattern = "promela",
+    callback = function()
+        vim.bo.commentstring = "/* %s */"
+    end,
 })

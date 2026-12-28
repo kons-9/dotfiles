@@ -17,3 +17,4 @@ fi
 __execute "prompt.zsh"
 __execute "misc.zsh"
 __execute "alias.zsh"
+__execute "wezterm-ssh.zsh"

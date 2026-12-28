@@ -13,6 +13,8 @@ pcall(function()
     vim.opt.rtp:prepend(lazypath)
 end)
 
+require('lazydir.plugin_usage').setup()
+
 require('lazy').setup({
     { import = "lazydir.ftplugins"},
     { import = "lazydir.plugins" },

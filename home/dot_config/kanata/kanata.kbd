@@ -12,19 +12,17 @@
 
 ;; 入力キーと出力キーは、下の deflayer と同じ位置で対応する。
 (defsrc
-  caps  kana  h  lctl  rctl  lsft
+  caps  kana  h  lctl  rctl
 )
 
 (deflayer base
   ;; CapsLock → 左 Ctrl、かな → Esc。
   ;; H と左右 Ctrl はそのまま通し、下の組み合わせ変換に使用する。
-  lctl  esc   h  lctl  rctl  lsft
+  lctl  esc   h  lctl  rctl
 )
 
 ;; 左右どちらの Ctrl でも Ctrl+H を Backspace に変換する。
 (defoverrides
   (lctl h) (bspc)
   (rctl h) (bspc)
-  ;; CapsLock + 左 Shift + H で GlazeWM に Apex 起動を通知する。
-  (lctl lsft h) (f24)
 )
