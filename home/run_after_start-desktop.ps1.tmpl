@@ -1,0 +1,6 @@
+{{- if eq .chezmoi.os "windows" }}
+$runner = Join-Path $HOME '.config\desktop\start-windows.ps1'
+if (Test-Path $runner) {
+    & $runner
+}
+{{- end }}
