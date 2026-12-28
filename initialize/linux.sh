@@ -13,3 +13,8 @@ else
     echo "This script is only for Arch Linux, Ubuntu, or Fedora"
     exit 1
 fi
+
+# WSL では Windows 側のデスクトップを使う。
+if ! grep -qi microsoft /proc/sys/kernel/osrelease; then
+    bash "$this_dir/desktop-linux.sh"
+fi

@@ -13,6 +13,7 @@ diff:
 install-tools:
 	mise trust $(XDG_CONFIG_HOME)/mise/config.toml
 	mise install
+	bash initialize/kanata-linux.sh
 
 test:
 	make docker_build_ubuntu
