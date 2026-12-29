@@ -41,6 +41,11 @@ local spec = {
                     codecompanion = {
                         -- チャットバッファではカーソル移動ごとの生 Markdown 切替を止める
                         anti_conceal = { enabled = false },
+                        -- TODO: Neovim #43228 の修正を含む安定版に揃ったら、この回避策を外す。
+                        -- render-markdown がチャットの conceallevel を描画時に 3 へ戻すのを防ぐ。
+                        win_options = {
+                            conceallevel = { default = 0, rendered = 0 },
+                        },
                     },
                 },
             },
