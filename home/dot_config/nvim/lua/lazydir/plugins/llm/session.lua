@@ -337,9 +337,6 @@ function M.open()
     end
   end
 
-  vim.cmd("botright split")
-  vim.cmd("resize 16")
-
   local bufnr = state.bufnr
   if not bufnr or not vim.api.nvim_buf_is_valid(bufnr) then
     bufnr = vim.api.nvim_create_buf(false, true)
@@ -359,7 +356,7 @@ function M.open()
     end, { buffer = bufnr, silent = true, desc = "Open / Restore Session" })
 
     vim.keymap.set("n", "q", function()
-      vim.cmd("close")
+      vim.api.nvim_win_close(0, false)
     end, { buffer = bufnr, silent = true, desc = "Close Sessions" })
 
     vim.keymap.set("n", "r", function()
@@ -367,10 +364,10 @@ function M.open()
     end, { buffer = bufnr, silent = true, desc = "Refresh Sessions" })
   end
 
-  vim.api.nvim_win_set_buf(0, bufnr)
+  local win = vim.api.nvim_open_win(bufnr, true, { win = -1, split = "below", height = 16 })
   render_buffer(bufnr)
   if #state.entries > 0 then
-    pcall(vim.api.nvim_win_set_cursor, 0, { HEADER_LINES + 1, 0 })
+    pcall(vim.api.nvim_win_set_cursor, win, { HEADER_LINES + 1, 0 })
   end
 end
 

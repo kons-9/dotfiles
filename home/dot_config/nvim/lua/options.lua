@@ -1,10 +1,11 @@
--- help
-vim.cmd([[autocmd FileType help wincmd L]])
-
-vim.cmd([[
-syntax on
-filetype plugin indent on
-]])
+-- Open help in a vertical split on the right.
+vim.api.nvim_create_autocmd('FileType', {
+    group = vim.api.nvim_create_augroup('HelpWindow', { clear = true }),
+    pattern = 'help',
+    callback = function()
+        vim.api.nvim_win_set_config(0, { split = 'right', win = -1 })
+    end,
+})
 
 -- Linux clipboard: prefer a usable local provider, then OSC 52.
 if vim.uv.os_uname().sysname == 'Linux' then
@@ -70,12 +71,20 @@ local numbertoggle = vim.api.nvim_create_augroup("numbertoggle", { clear = true 
 vim.api.nvim_create_autocmd({ "BufEnter", "FocusGained", "InsertLeave", "WinEnter" }, {
     group = numbertoggle,
     pattern = "*",
-    command = 'if &nu && mode() != "i" | set rnu   | endif',
+    callback = function()
+        if vim.wo.number and vim.api.nvim_get_mode().mode:sub(1, 1) ~= 'i' then
+            vim.wo.relativenumber = true
+        end
+    end,
 })
 vim.api.nvim_create_autocmd({ "BufLeave", "FocusLost", "InsertEnter", "WinLeave" }, {
     group = numbertoggle,
     pattern = "*",
-    command = "if &nu | set nornu | endif",
+    callback = function()
+        if vim.wo.number then
+            vim.wo.relativenumber = false
+        end
+    end,
 })
 
 vim.opt.cursorline = true
@@ -91,7 +100,10 @@ local spell = vim.api.nvim_create_augroup("spell", { clear = true })
 vim.api.nvim_create_autocmd("FileType", {
     group = spell,
     pattern = { "markdown", "text", "gitcommit" },
-    command = "setlocal spell spelllang=en,cjk",
+    callback = function(ev)
+        vim.wo.spell = true
+        vim.bo[ev.buf].spelllang = 'en,cjk'
+    end,
 })
 
 local filetype = vim.api.nvim_create_augroup("filetype", { clear = true })

@@ -1,6 +1,6 @@
 local function merge(config)
     local wezterm = require 'wezterm'
-    local opacity = 0.87
+    local opacity = 1.0
     wezterm.on("format-window-title", function(tab, pane, tabs, panes, config)
         local index = ''
         if #tabs > 1 then
