@@ -27,15 +27,6 @@ if (($userPath -split ';') -notcontains $miseShims) {
     Write-Host "Added $miseShims to user PATH (restart shell to take effect)"
 }
 
-# chezmoi が配置する Windows 用ラッパーを PowerShell / cmd から実行できるようにする。
-$userBin = Join-Path $HOME 'bin'
-$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-$pathEntries = @($userPath -split ';' | Where-Object { $_ })
-if ($pathEntries -notcontains $userBin) {
-    [Environment]::SetEnvironmentVariable('Path', (($pathEntries + $userBin) -join ';'), 'User')
-    Write-Host "Added $userBin to user PATH (restart shell to take effect)"
-}
-
 # Neovim などで ~/.config を Linux と共通化するため XDG_CONFIG_HOME を設定
 if (-not [Environment]::GetEnvironmentVariable("XDG_CONFIG_HOME", "User")) {
     [Environment]::SetEnvironmentVariable("XDG_CONFIG_HOME", "$env:USERPROFILE\.config", "User")

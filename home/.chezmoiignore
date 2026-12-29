@@ -23,7 +23,6 @@
 # Windows only
 {{ if not $isWindows }}
 AppData
-bin/tmux.cmd
 .config/desktop/start-windows.ps1
 .config/desktop/watch-kanata.ps1
 .config/wezterm/shell.ps1

@@ -6,6 +6,23 @@ syntax on
 filetype plugin indent on
 ]])
 
+-- Linux clipboard: prefer a usable local provider, then OSC 52.
+if vim.uv.os_uname().sysname == 'Linux' then
+    local function has(cmd)
+        return vim.fn.executable(cmd) == 1
+    end
+
+    if vim.env.WAYLAND_DISPLAY and has('wl-copy') and has('wl-paste') then
+        vim.g.clipboard = 'wl-copy'
+    elseif vim.env.DISPLAY and has('xclip') then
+        vim.g.clipboard = 'xclip'
+    elseif vim.env.TMUX and has('tmux') then
+        vim.g.clipboard = 'tmux'
+    else
+        vim.g.clipboard = 'osc52'
+    end
+end
+
 --window
 vim.opt.splitright = true
 -- buffer
