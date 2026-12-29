@@ -70,6 +70,43 @@ local spec = {
                 } },
                 { "rust_analyzer", {} },
                 { "clangd", {
+                    root_dir = function(bufnr, on_dir)
+                        local root = vim.fs.root(bufnr, { ".clangd", "compile_commands.json" })
+                            or vim.fs.root(bufnr, { ".clang-tidy", ".clang-format", "compile_flags.txt", ".git" })
+                        if root then
+                            on_dir(root)
+                        end
+                    end,
+                    cmd = function(dispatchers, config)
+                        local root = config.root_dir
+                        local cmd = { "clangd" }
+                        local has_idx = false
+                        local use_bg_index = true
+                        if root then
+                            if vim.uv.fs_stat(root .. "/compile_commands.json") then
+                                table.insert(cmd, "--compile-commands-dir=" .. root)
+                            end
+                            local idx = root .. "/.cache/project.idx"
+                            if vim.uv.fs_stat(idx) then
+                                has_idx = true
+                                table.insert(cmd, "--index-file=" .. idx)
+                            end
+                            local meta_path = root .. "/.cache/lsp_index_meta.json"
+                            local meta_file = io.open(meta_path, "r")
+                            if meta_file then
+                                local ok, meta = pcall(vim.json.decode, meta_file:read("*a"))
+                                meta_file:close()
+                                if ok and type(meta) == "table" and has_idx then
+                                    local dyn = meta.dynamic_repos
+                                    if type(dyn) == "table" and #dyn == 0 then
+                                        use_bg_index = false
+                                    end
+                                end
+                            end
+                        end
+                        table.insert(cmd, use_bg_index and "--background-index=true" or "--background-index=false")
+                        return vim.lsp.rpc.start(cmd, dispatchers, { cwd = config.cmd_cwd or root })
+                    end,
                     init_options = {
                         clangdFileStatus = true,
                     },
