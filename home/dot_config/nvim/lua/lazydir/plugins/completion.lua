@@ -16,6 +16,14 @@ local spec = {
                 ["<C-f>"] = { "scroll_documentation_down", "fallback" },
             },
             completion = {
+                trigger = {
+                    show_on_blocked_trigger_characters = function()
+                        if vim.tbl_contains({ "codecompanion", "codecompanion_chat_input" }, vim.bo.filetype) then
+                            return { "\n", "\t" }
+                        end
+                        return { " ", "\n", "\t" }
+                    end,
+                },
                 list = {
                     selection = { preselect = false, auto_insert = true },
                 },

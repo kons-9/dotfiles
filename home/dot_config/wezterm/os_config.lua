@@ -2,7 +2,7 @@ local function merge(config)
     local wezterm = require 'wezterm'
     local os = wezterm.target_triple
     if os:find("windows") then
-        config.default_prog = { "wsl.exe", "--distribution", "Ubuntu", "--exec", "/usr/bin/zsh", "-l" }
+        config.default_prog = { "powershell.exe", "-NoLogo", "-NoExit", "-File", wezterm.config_dir .. "/shell.ps1" }
     end
     -- macos
     if os:find("darwin") then

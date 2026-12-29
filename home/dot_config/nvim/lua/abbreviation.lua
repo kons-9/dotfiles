@@ -1,11 +1,7 @@
-local function i_abbreviation_str(lch, rch)
-	return "iab " .. lch .. " " .. rch
-end
-
 -- apply to all file
 local function all_abbreviations(list)
 	for lch, rch in pairs(list) do
-		vim.cmd(i_abbreviation_str(lch, rch))
+		vim.keymap.set("ia", lch, rch, { remap = true })
 	end
 end
 
@@ -15,8 +11,8 @@ local function ft_abbreviation(ft, lch, rch)
 	vim.api.nvim_create_autocmd("FileType", {
 		group = abbr_group,
 		pattern = ft,
-		callback = function()
-			vim.cmd("iab <buffer> " .. lch .. " " .. rch)
+		callback = function(ev)
+			vim.keymap.set("ia", lch, rch, { buffer = ev.buf, remap = true })
 		end,
 	})
 end

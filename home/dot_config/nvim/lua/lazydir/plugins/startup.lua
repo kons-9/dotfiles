@@ -10,7 +10,7 @@ local spec = {
             section.restore_session = {
                 type = "group",
                 val = {
-                    button("s", "Use latest session", "<cmd>SessionRestore<CR>"),
+                    button("s", "Restore session", "<cmd>AutoSession restore<CR>"),
                 }
             }
             -- section.oil = {

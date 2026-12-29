@@ -17,6 +17,12 @@ OnExit ReleaseDrag
 }
 ^[::Send "{Escape}"
 
+; Ctrl+Shift+¥/|（JIS の Backspace 左）で Apex を起動する。
+^+SC07D:: {
+    KeyWait "SC07D"
+    Run 'powershell.exe -NoProfile -File "' A_ScriptDir '\apex.ps1"'
+}
+
 ; Alt+P でポインターモードを切り替える。開始時は選択中の窓の中央へ移動する。
 !p:: {
     global pointerMode

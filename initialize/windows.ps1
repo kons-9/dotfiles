@@ -1,5 +1,5 @@
 # Windows 向け初期化スクリプト (PowerShell)
-# WinGet で基本ツールを揃え、mise の shim を PATH に加える。
+# WinGet で基本ツールを揃え、mise の shim とユーザーの bin を PATH に加える。
 $ErrorActionPreference = "Stop"
 
 winget install --id Git.Git -e --accept-source-agreements --accept-package-agreements
@@ -7,6 +7,7 @@ winget install --id twpayne.chezmoi -e --accept-source-agreements --accept-packa
 winget install --id jdx.mise -e --accept-source-agreements --accept-package-agreements
 winget install --id jtroo.kanata_gui -e --no-upgrade --accept-source-agreements --accept-package-agreements
 winget install --id glzr-io.glazewm -e --no-upgrade --accept-source-agreements --accept-package-agreements
+winget install --id wez.wezterm -e --no-upgrade --accept-source-agreements --accept-package-agreements
 winget install --id DEVCOM.JetBrainsMonoNerdFont -e --no-upgrade --accept-source-agreements --accept-package-agreements
 & (Join-Path $PSScriptRoot 'tacky-borders.ps1')
 winget install --id AutoHotkey.AutoHotkey -e --no-upgrade --accept-source-agreements --accept-package-agreements

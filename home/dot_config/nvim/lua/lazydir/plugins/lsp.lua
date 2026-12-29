@@ -89,15 +89,11 @@ local spec = {
                 names_of_servers[#names_of_servers + 1] = lsp[1]
             end
 
-            utils.safe_require("mason", function(m)
-                m.setup()
-            end)
-            utils.safe_require("mason-lspconfig", function(m)
-                m.setup {
-                    automatic_installation = true,
-                    ensure_installed = names_of_servers,
-                }
-            end)
+            require("mason").setup()
+            require("mason-lspconfig").setup {
+                automatic_installation = true,
+                ensure_installed = names_of_servers,
+            }
 
             for _, lsp in ipairs(lsps) do
                 vim.lsp.config(lsp[1], lsp[2])

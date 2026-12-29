@@ -14,7 +14,6 @@ utils.keymap('n', 'k', 'gk', { desc = 'move up' })
 -- command history setting
 -- utils.keymap('c', '<C-p>', '<Tab>', { desc = 'command history up', expr = false, silent = true, noremap = true})
 -- utils.keymap('c', '<C-n>', '<S-Tab>', { desc = 'command history down', expr = false, silent = true, noremap = true})
--- vim.cmd [[set esckeys]]
 utils.keymap('c', '<C-j>', '<C-n>', { desc = 'command history down' })
 utils.keymap('c', '<C-k>', '<C-p>', { desc = 'command history up' })
 
@@ -46,9 +45,12 @@ utils.keymap('n', '<C-[>', '<Esc>', { desc = 'exit terminal' })
 utils.keymap('i', '<C-[>', '<Esc>', { desc = 'exit terminal' })
 utils.keymap('v', '<C-[>', '<Esc>', { desc = 'exit terminal' })
 
-vim.cmd [[
-  autocmd TermOpen * startinsert
-]]
+vim.api.nvim_create_autocmd('TermOpen', {
+    group = vim.api.nvim_create_augroup('TerminalInsertMode', { clear = true }),
+    callback = function()
+        vim.cmd.startinsert()
+    end,
+})
 -- utils.keymap('t', '<C-p>', '<Up>', { desc = 'move up' })
 -- utils.keymap('t', '<C-n>', '<Down>', { desc = 'move down' })
 
