@@ -326,6 +326,78 @@ local function open_entry(entry)
   end, (chat.adapter.defaults.timeout or 20000) * 2)
 end
 
+-- AutoSession restores editor windows, not the ACP session behind a chat buffer.
+function M.save_visible_chat()
+  local cc = package.loaded.codecompanion
+  if not cc then
+    return nil
+  end
+
+  local current = vim.api.nvim_get_current_win()
+  local first
+  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
+    local bufnr = vim.api.nvim_win_get_buf(win)
+    if vim.bo[bufnr].filetype == "codecompanion" then
+      local chat = cc.buf_get_chat(bufnr)
+      local id = chat and chat.adapter and chat.adapter.name == "pi" and chat.acp_connection
+        and chat.acp_connection.session_id
+      if type(id) == "string" and id ~= "" then
+        local input = chat.ui and chat.ui.input
+        local entry = {
+          id = id,
+          title = ((_G.codecompanion_chat_metadata or {})[bufnr] or {}).title or "Pi",
+          chat_name = vim.api.nvim_buf_get_name(bufnr),
+          input_name = input and input.bufnr and vim.api.nvim_buf_is_valid(input.bufnr)
+              and vim.api.nvim_buf_get_name(input.bufnr) or nil,
+        }
+        if win == current or (input and input.winnr == current) then
+          return vim.json.encode(entry)
+        end
+        first = first or entry
+      end
+    end
+  end
+  return first and vim.json.encode(first) or nil
+end
+
+local function remove_empty_placeholder(name)
+  if type(name) ~= "string" or name == "" or vim.uv.fs_stat(name) then
+    return
+  end
+  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+    if vim.api.nvim_buf_get_name(buf) == name and not vim.bo[buf].modified then
+      local cc = package.loaded.codecompanion
+      if cc and cc.buf_get_chat(buf) then
+        return
+      end
+      local lines = vim.api.nvim_buf_get_lines(buf, 0, 2, false)
+      if #lines == 0 or (#lines == 1 and lines[1] == "") then
+        for _, win in ipairs(vim.fn.win_findbuf(buf)) do
+          pcall(vim.api.nvim_win_close, win, false)
+        end
+        if vim.api.nvim_buf_is_valid(buf) then
+          pcall(vim.api.nvim_buf_delete, buf, {})
+        end
+      end
+      return
+    end
+  end
+end
+
+function M.restore_visible_chat(data)
+  local ok, entry = pcall(vim.json.decode, data)
+  if not ok or type(entry) ~= "table" or type(entry.id) ~= "string" or entry.id == "" then
+    return
+  end
+  vim.schedule(function()
+    if not find_open_chat(entry.id) then
+      remove_empty_placeholder(entry.input_name)
+      remove_empty_placeholder(entry.chat_name)
+    end
+    open_entry({ id = entry.id, title = type(entry.title) == "string" and entry.title or "Pi" })
+  end)
+end
+
 function M.open()
   if state.bufnr and vim.api.nvim_buf_is_valid(state.bufnr) then
     for _, win in ipairs(vim.api.nvim_list_wins()) do

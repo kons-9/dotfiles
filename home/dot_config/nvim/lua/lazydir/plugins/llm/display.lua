@@ -1,6 +1,6 @@
 -- Pi の ACP チャット表示カスタマイズ:
 -- 1. winbar（累計トークン・使用率・コスト）と各返信直下の仮想行（1ターン増分）
--- 2. pi-subagents ツール呼び出し行のサマリーへの agent · model 表示
+-- 2. pi-subagents の依頼・進捗・呼び出し単位のコストをツール行に表示
 -- 3. チャット入力 split（codecompanion_chat_input）の高さ固定
 local M = {}
 
@@ -85,12 +85,73 @@ local function subagent_labels(results)
   return items
 end
 
-local function subagent_tool_labels(call)
+local function short_text(value, limit)
+  if type(value) ~= "string" then
+    return nil
+  end
+  local text = vim.trim(value:gsub("[%c%s]+", " "))
+  if text == "" then
+    return nil
+  end
+  return vim.fn.strchars(text) > limit and vim.fn.strcharpart(text, 0, limit - 1) .. "…" or text
+end
+
+local function subagent_summary(call)
   if type(call) ~= "table" or type(call.title) ~= "string" or not call.title:match("^subagent[_%w]*$") then
-    return {}
+    return nil
   end
   local details = type(call.rawOutput) == "table" and call.rawOutput.details
-  return subagent_labels(type(details) == "table" and details.results)
+  details = type(details) == "table" and details or {}
+  local input = type(call.rawInput) == "table" and call.rawInput or {}
+  local progress = type(details.progress) == "table" and details.progress or {}
+  local results = type(details.results) == "table" and details.results or {}
+  local live
+  if call.status == "in_progress" then
+    for _, item in ipairs(progress) do
+      if type(item) == "table" and item.status == "running"
+        and (not live or (tonumber(item.progressUpdatedAt or item.lastActivityAt) or 0)
+          > (tonumber(live.progressUpdatedAt or live.lastActivityAt) or 0))
+      then
+        live = item
+      end
+    end
+  end
+
+  local result = type(results[1]) == "table" and results[1] or {}
+  local request = input.tasks or input.chain
+  local first_request = type(request) == "table" and type(request[1]) == "table" and request[1] or {}
+  local subject = live or result
+  local labels = subagent_labels(results)
+  local agent = short_text(subject.agent or input.agent or first_request.agent, 24)
+  local model = short_text(subject.model or input.model, 30)
+  local label = agent and model and (agent .. " · " .. model) or agent or model
+  if not live and #labels > 0 then
+    label = labels[1] .. (#labels > 1 and (" +" .. (#labels - 1)) or "")
+  end
+  local task = short_text(subject.task or input.task or first_request.task, 55)
+  local activity = live and short_text(live.progressText or live.currentTool, 48)
+  local cost = type(details.totalCost) == "table" and details.totalCost.costUsd
+  if type(cost) ~= "number" and type(details.totalChildUsage) == "table" then
+    cost = details.totalChildUsage.cost
+  end
+  if type(cost) ~= "number" and #results == 1 and type(result.usage) == "table" then
+    cost = result.usage.cost
+  end
+
+  label = short_text(label, 48)
+  local parts = { label and "Subagent: " .. label or "Subagent" }
+  if type(cost) == "number" and cost >= 0 and cost < math.huge then
+    parts[#parts + 1] = string.format("$%.4f / %.2f円", cost, cost * get_usd_jpy_rate())
+  end
+  if activity then
+    parts[#parts + 1] = activity
+  end
+  if task and task ~= activity then
+    parts[#parts + 1] = task
+  end
+  if #parts > 1 or label then
+    return table.concat(parts, " · ")
+  end
 end
 
 -- 右上（winbar）用のステータス文字列を組み立てる
@@ -238,13 +299,15 @@ local function patch_subagent_tool_display()
   M._subagent_patched = true
 
   local formatter = require("codecompanion.interactions.chat.acp.formatters")
+  local escape = require("codecompanion.utils.markdown").escape_formatting
   local format_tool = formatter.tool_message
   formatter.tool_message = function(opts)
     local message = format_tool(opts)
     if opts.adapter.name == "pi" then
-      local models = subagent_tool_labels(opts.tool_call)
-      if #models > 0 then
-        message.summary = "Subagent: " .. table.concat(models, " | ")
+      local summary = subagent_summary(opts.tool_call)
+      if summary then
+        -- Render task and progress text literally, just like CodeCompanion's default summaries.
+        message.summary = escape(summary)
       end
     end
     return message
