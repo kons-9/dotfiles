@@ -16,6 +16,12 @@ local spec = {
         auto_restore_last_session = false,
         root_dir = dir,
         legacy_cmds = false,
+        save_extra_data = function()
+          return require("lazydir.plugins.llm.session").save_visible_chat()
+        end,
+        restore_extra_data = function(_, data)
+          require("lazydir.plugins.llm.session").restore_visible_chat(data)
+        end,
       })
     end
   }
