@@ -19,9 +19,35 @@ return {
             }
         end,
         config = function(_, opts)
-            require("skk").setup(opts)
             local capture = require("skk.capture")
             local henkan = require("skk.henkan.state")
+            local always_henkan = true
+
+            -- Register before skk.setup() so lowercase letters in hiragana mode
+            -- enter ▽ conversion directly, while keeping l (ascii) and q (kata).
+            vim.on_key(function(key)
+                if not always_henkan or #key ~= 1 then
+                    return
+                end
+                local m = vim.api.nvim_get_mode().mode
+                if m:sub(1, 1) ~= "i" and m:sub(1, 1) ~= "c" then
+                    return
+                end
+                if capture.get_mode() ~= "hira" or henkan.is_active() then
+                    return
+                end
+                if key:match("^[a-z]$") and key ~= "l" and key ~= "q" then
+                    henkan.start_midashi("hira", "")
+                end
+            end, vim.api.nvim_create_namespace("skk_always_henkan"))
+
+            require("skk").setup(opts)
+
+            vim.api.nvim_create_user_command("SkkAlwaysHenkan", function()
+                always_henkan = not always_henkan
+                vim.notify("SKK always-henkan: " .. (always_henkan and "ON" or "OFF"))
+            end, { desc = "Toggle always-start-conversion in SKK hiragana mode" })
+
             vim.keymap.set({ "i", "c" }, "?", function()
                 if capture.get_mode() == "hira" and not henkan.is_active() then
                     return "？"
