@@ -1,4 +1,5 @@
 local wezterm = require 'wezterm'
+local platform = require 'platform'
 
 local order, sections = {}, {}
 
@@ -15,14 +16,7 @@ local function set(id, text, color)
 end
 
 local function load_local_hook()
-    local path
-    if wezterm.target_triple:find('windows') then
-        local root = os.getenv('LOCALAPPDATA') or (wezterm.home_dir .. '/AppData/Local')
-        path = root .. '/wezterm/local/status.lua'
-    else
-        local root = os.getenv('XDG_CONFIG_HOME') or (wezterm.home_dir .. '/.config')
-        path = root .. '/wezterm-local/status.lua'
-    end
+    local path = platform.local_dir() .. '/status.lua'
     local file = io.open(path, 'rb')
     if not file then
         return

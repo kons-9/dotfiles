@@ -12,6 +12,7 @@
 .config/zsh
 .config/tmux
 .config/Code
+.config/wezterm/tools/ssh_tab.sh
 {{ end }}
 
 # Native Linux only (exclude WSL and Windows)
@@ -25,7 +26,7 @@
 AppData
 .config/desktop/start-windows.ps1
 .config/desktop/watch-kanata.ps1
-.config/wezterm/shell.ps1
+.config/wezterm/tools/ssh_tab.ps1
 .config/tacky-borders
 wezterm.ahk
 pointer.ahk

@@ -2,13 +2,10 @@ local function merge(config)
     local wezterm = require 'wezterm'
     -- config.color_scheme = 'Hybrid (Gogh)'
     config.color_scheme = 'zenwritten_dark'
-    if wezterm.target_triple:find('windows') then
-        config.font = wezterm.font_with_fallback { 'JetBrains Mono', 'Meiryo' }
-        config.window_frame = config.window_frame or {}
-        config.window_frame.font = wezterm.font_with_fallback { 'Roboto', 'Meiryo UI' }
-    else
-        config.font = wezterm.font('JetBrains Mono')
-    end
+    config.font_dirs = { wezterm.config_dir .. '/fonts/UDEVGothic' }
+    config.font = wezterm.font('UDEV Gothic NF')
+    config.window_frame = config.window_frame or {}
+    config.window_frame.font = wezterm.font('UDEV Gothic NF')
     config.harfbuzz_features = { 'calt=0', 'clig=0', 'liga=0' }
     -- config.color_scheme = 'Kanagawa (Gogh)'
     -- config.colors = {

@@ -14,7 +14,7 @@ local function helper(module, config)
     return conf_func.merge(config)
 end
 
-helper('os_config', config)
+helper('platform', config)
 helper('keybindings', config)
 helper('startup', config)
 helper('title', config)

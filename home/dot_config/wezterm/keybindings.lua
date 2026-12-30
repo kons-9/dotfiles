@@ -1,6 +1,9 @@
 local wezterm = require 'wezterm'
 local act = wezterm.action
 
+local oil_like = require 'oil_like'
+local ssh_tabs = require 'ssh_tabs'
+
 local function merge(config)
     config.leader = { key = "b", mods = "CTRL", timeout_milliseconds = 2000 }
     config.keys = {
@@ -12,14 +15,13 @@ local function merge(config)
         { key = "c", mods = "SHIFT|CTRL", action = act.CopyTo 'Clipboard' },
         { key = "l", mods = "SHIFT|CTRL", action = act.ActivateTabRelative(1) },
         { key = "h", mods = "SHIFT|CTRL", action = act.ActivateTabRelative(-1) },
-        { key = "Backspace", mods = "SHIFT", action = act.ActivateTabRelative(-1) },
     }
 
     local commands = {
         { "i", "Command palette", act.ActivateCommandPalette },
-        { "c", "New tab", act.SpawnTab "DefaultDomain" },
-        { "p", "Previous tab", act.ActivateTabRelative(-1) },
-        { "n", "Next tab", act.ActivateTabRelative(1) },
+        { "t", "New tab", act.SpawnTab "DefaultDomain" },
+        { "h", "Previous tab", act.ActivateTabRelative(-1) },
+        { "l", "Next tab", act.ActivateTabRelative(1) },
         { ",", "Rename tab", act.PromptInputLine {
             description = "Tab name (empty to use folder name)",
             action = wezterm.action_callback(function(window, _, line)
@@ -28,8 +30,9 @@ local function merge(config)
                 end
             end),
         } },
-        { "w", "Choose tab", act.ShowTabNavigator },
-        { "l", "Last active tab (tmux)", act.ActivateLastTab },
+        { "s", "Edit tabs", oil_like },
+        { "R", "Reconnect disconnected SSH tabs", ssh_tabs.reconnect_all },
+        { "Tab", "Last active tab", act.ActivateLastTab },
         { "%", "Split left/right", act.SplitHorizontal { domain = "CurrentPaneDomain" } },
         { '"', "Split top/bottom", act.SplitVertical { domain = "CurrentPaneDomain" } },
         { "LeftArrow", "Focus left pane", act.ActivatePaneDirection "Left" },
@@ -39,12 +42,12 @@ local function merge(config)
         { "o", "Focus next pane", act.ActivatePaneDirection "Next" },
         { "z", "Toggle pane zoom", act.TogglePaneZoomState },
         { "x", "Close pane", act.CloseCurrentPane { confirm = true } },
-        { "&", "Close tab", act.CloseCurrentTab { confirm = true } },
+        { "w", "Close tab", act.CloseCurrentTab { confirm = true } },
         { "[", "Enter copy mode", act.ActivateCopyMode },
-        { "]", "Paste clipboard", act.PasteFrom "Clipboard" },
+        { "v", "Paste clipboard", act.PasteFrom "Clipboard" },
     }
     local choices, actions = {}, {}
-    local shifted = { ['%'] = true, ['"'] = true, ['&'] = true }
+    local shifted = { ['%'] = true, ['"'] = true, ['R'] = true }
     for _, command in ipairs(commands) do
         local key, label, action = command[1], command[2], command[3]
         table.insert(config.keys, { key = key, mods = "LEADER", action = action })

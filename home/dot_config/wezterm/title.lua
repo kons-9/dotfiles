@@ -1,5 +1,6 @@
 local function merge(config)
     local wezterm = require 'wezterm'
+    local ssh_tabs = require 'ssh_tabs'
     local opacity = 1.0
     wezterm.on("format-window-title", function(tab, pane, tabs, panes, config)
         local index = ''
@@ -30,9 +31,10 @@ local function merge(config)
                 { Background = { Color = color } },
                 { Attribute = { Underline = 'Single' } },
             }
-            if pane.user_vars and pane.user_vars.GOTO_SSH == '1' then
-                table.insert(items, { Foreground = { Color = '#edc77a' } })
-                table.insert(items, { Text = 'ssh:' })
+            local badge_text, badge_color = ssh_tabs.badge(pane.user_vars)
+            if badge_text then
+                table.insert(items, { Foreground = { Color = badge_color } })
+                table.insert(items, { Text = badge_text })
                 table.insert(items, 'ResetAttributes')
                 table.insert(items, { Background = { Color = color } })
                 table.insert(items, { Attribute = { Underline = 'Single' } })

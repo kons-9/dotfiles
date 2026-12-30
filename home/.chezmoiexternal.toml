@@ -11,3 +11,8 @@
     type = "archive"
     url = "https://github.com/tmux-plugins/tmux-continuum/archive/0698e8f4b17d6454c71bf5212895ec055c578da0.tar.gz"
     stripComponents = 1
+
+[".config/wezterm/fonts/UDEVGothic"]
+    type = "archive"
+    url = "https://github.com/yuru7/udev-gothic/releases/download/v2.2.0/UDEVGothic_NF_v2.2.0.zip"
+    stripComponents = 1
