@@ -109,7 +109,7 @@ local spec = {
             },
             { "<leader>ca",  "<cmd>CodeCompanionActions<CR>",            mode = { "n", "v" }, desc = "CodeCompanion Actions" },
             { "<leader>ci",  "<cmd>CodeCompanion<CR>",                   mode = { "n", "v" }, desc = "CodeCompanion Inline" },
-            { "<leader>cr",  "<cmd>CodeCompanionCodeReview<CR>",         mode = "n",          desc = "CodeCompanion Review" },
+            { "<leader>cR",  "<cmd>CodeCompanionCodeReview<CR>",         mode = "n",          desc = "CodeCompanion Review" },
             { "<leader>cm",  "<cmd>CodeCompanionCodeReview Comment<CR>", mode = { "n", "v" }, desc = "CodeCompanion Review Comment" },
         },
         config = function(_, opts)

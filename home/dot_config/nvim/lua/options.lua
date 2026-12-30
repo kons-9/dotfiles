@@ -29,6 +29,7 @@ vim.opt.splitright = true
 -- buffer
 vim.opt.hidden = true
 vim.opt.autowrite = true
+vim.opt.undofile = true
 
 -- status line
 vim.opt.laststatus = 2
