@@ -22,7 +22,6 @@ end
 local spec = {
   {
     "rmagatti/auto-session",
-    lazy = false,
     cmd = "AutoSession",
     keys = {
       { "<leader>ss", "<cmd>AutoSession save<CR>", desc = "Save Session" },
@@ -30,14 +29,15 @@ local spec = {
       { "<leader>cr", save_and_restart, desc = "Save Files and Session, then Restart" },
     },
     config = function()
-      -- Avoid restoring dead terminal buffers and broken folds.
-      vim.o.sessionoptions = "blank,buffers,curdir,help,tabpages,winsize,winpos,localoptions"
+      -- Exclude terminal, folds, winsize, and winpos so session restore
+      -- does not corrupt window heights or leave a blank gap below statusline.
+      vim.o.sessionoptions = "blank,buffers,curdir,help,tabpages,localoptions"
       local dir = (os.getenv("XDG_CACHE_HOME") or vim.fn.stdpath("cache")) .. "/nvim_sessions/"
       require("auto-session").setup({
         log_level = "error",
         suppressed_dirs = { "~/", "/Users", "/", "/home" },
-        auto_save = true,
-        auto_restore = true,
+        auto_save = false,
+        auto_restore = false,
         auto_restore_last_session = false,
         close_unsupported_windows = true,
         bypass_save_filetypes = { "oil", "codecompanion", "qf", "help", "" },
