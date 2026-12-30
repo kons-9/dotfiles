@@ -5,10 +5,16 @@ local spec = {
             options = {
                 theme = "iceberg_dark",
                 globalstatus = true,
+                -- SKK mode switches can leave the cursor and Neovim mode unchanged.
+                refresh = { statusline = 200 },
             },
             sections = {
                 lualine_a = {
                     "mode",
+                    function()
+                        local skk = package.loaded["skk.capture"]
+                        return skk and skk.mode_label() or ""
+                    end,
                 },
                 lualine_b = { "filename", "branch", "diagnostics" },
                 lualine_c = { "os.date('%y/%m/%d %H:%M:%S')" },
