@@ -88,4 +88,27 @@ return {
                 { desc = "Open float oil", silent = true })
         end,
     },
+    {
+        "folke/snacks.nvim",
+        priority = 1000,
+        lazy = false,
+        opts = {
+            explorer = {
+                enabled = true,
+                replace_netrw = false,
+            },
+            picker = {
+                enabled = true,
+            },
+        },
+        keys = {
+            {
+                "<leader>ts",
+                function()
+                    Snacks.explorer()
+                end,
+                desc = "Snacks Explorer",
+            },
+        },
+    },
 }

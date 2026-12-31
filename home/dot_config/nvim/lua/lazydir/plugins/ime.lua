@@ -21,32 +21,30 @@ return {
         config = function(_, opts)
             local capture = require("skk.capture")
             local henkan = require("skk.henkan.state")
-            local always_henkan = true
-
-            -- Register before skk.setup() so lowercase letters in hiragana mode
-            -- enter ▽ conversion directly, while keeping l (ascii) and q (kata).
-            vim.on_key(function(key)
-                if not always_henkan or #key ~= 1 then
-                    return
-                end
-                local m = vim.api.nvim_get_mode().mode
-                if m:sub(1, 1) ~= "i" and m:sub(1, 1) ~= "c" then
-                    return
-                end
-                if capture.get_mode() ~= "hira" or henkan.is_active() then
-                    return
-                end
-                if key:match("^[a-z]$") and key ~= "l" and key ~= "q" then
-                    henkan.start_midashi("hira", "")
-                end
-            end, vim.api.nvim_create_namespace("skk_always_henkan"))
 
             require("skk").setup(opts)
 
-            vim.api.nvim_create_user_command("SkkAlwaysHenkan", function()
-                always_henkan = not always_henkan
-                vim.notify("SKK always-henkan: " .. (always_henkan and "ON" or "OFF"))
-            end, { desc = "Toggle always-start-conversion in SKK hiragana mode" })
+            -- 候補なし・候補末尾超過時に単語登録UI (vim.fn.input) を開かない
+            local orig_trigger = henkan._trigger_registration
+            local get_fallback
+            if type(orig_trigger) == "function" then
+                for i = 1, 20 do
+                    local name, val = debug.getupvalue(orig_trigger, i)
+                    if not name then
+                        break
+                    end
+                    if name == "current_fallback_text" and type(val) == "function" then
+                        get_fallback = val
+                        break
+                    end
+                end
+            end
+
+            henkan._fallback_no_candidates = function()
+                local text = (get_fallback and get_fallback()) or henkan.current_reading() or ""
+                henkan.confirm_text(text)
+            end
+            henkan._trigger_registration = function() end
 
             vim.keymap.set({ "i", "c" }, "?", function()
                 if capture.get_mode() == "hira" and not henkan.is_active() then
@@ -54,6 +52,20 @@ return {
                 end
                 return "?"
             end, { expr = true, desc = "Full-width question mark in SKK hiragana mode" })
+
+            local llm_ime = require("llm_ime")
+            vim.keymap.set({ "n", "x" }, "<leader>tj", function()
+                llm_ime.convert("ja")
+            end, { desc = "LLM IME: Convert to Japanese" })
+            vim.keymap.set({ "n", "x" }, "<leader>te", function()
+                llm_ime.convert("en")
+            end, { desc = "LLM IME: Convert to English" })
+            vim.api.nvim_create_user_command("LlmImeJa", function()
+                llm_ime.convert("ja")
+            end, { range = true, desc = "Convert line/selection to Japanese" })
+            vim.api.nvim_create_user_command("LlmImeEn", function()
+                llm_ime.convert("en")
+            end, { range = true, desc = "Convert line/selection to English" })
         end,
     },
 }
