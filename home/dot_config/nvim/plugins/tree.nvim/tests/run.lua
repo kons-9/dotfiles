@@ -573,6 +573,12 @@ test("tree buffer: g. filtering uses Git ignore rules without hiding tracked or 
     local function includes(name)
       return table.concat(vim.api.nvim_buf_get_lines(buf, 0, -1, false), "\n"):find(name, 1, true) ~= nil
     end
+    assert_true(
+      vim.wait(5000, function()
+        return not includes("ignored space.log") and not includes("ignored dir/")
+      end, 20),
+      "async git ignore check did not hide ignored entries in time"
+    )
     assert_true(not includes("ignored space.log"))
     assert_true(not includes("ignored dir/"))
     assert_true(includes("tracked.log"))

@@ -145,22 +145,24 @@ function M.collect(opts)
     end
 
     local norm = M.normalize_path(oldfiles[i], { home = home_norm })
-    if norm then
+    if norm and not (is_windows and norm:sub(1, 2) == "//") then
       local key = M.path_key(norm, is_windows)
       if not seen[key] then
         seen[key] = true
-        if is_file(norm) then
-          local in_cwd, rel = M.is_under_dir(norm, cwd_norm, is_windows)
-          if in_cwd and #mru_cwd < limit then
-            mru_cwd[#mru_cwd + 1] = {
-              path = norm,
-              display = rel,
-            }
-          elseif #mru_all < limit then
-            mru_all[#mru_all + 1] = {
-              path = norm,
-              display = M.shorten_home(norm, home_norm, is_windows),
-            }
+        local in_cwd, rel = M.is_under_dir(norm, cwd_norm, is_windows)
+        if not ((not in_cwd or #mru_cwd >= limit) and #mru_all >= limit) then
+          if is_file(norm) then
+            if in_cwd and #mru_cwd < limit then
+              mru_cwd[#mru_cwd + 1] = {
+                path = norm,
+                display = rel,
+              }
+            elseif #mru_all < limit then
+              mru_all[#mru_all + 1] = {
+                path = norm,
+                display = M.shorten_home(norm, home_norm, is_windows),
+              }
+            end
           end
         end
       end

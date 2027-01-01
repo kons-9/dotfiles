@@ -63,7 +63,27 @@ local function format_nodes(nodes, multi_root)
   local by_id = {}
   local has_more = {}
 
-  for i = 1, #nodes do
+  local n = #nodes
+  local is_last_arr = {}
+  local seen_at_depth = {}
+  local max_seen_depth = 0
+  for i = n, 1, -1 do
+    local node = nodes[i]
+    if node.is_root then
+      seen_at_depth = {}
+      max_seen_depth = 0
+    else
+      local d = node.depth
+      is_last_arr[i] = not seen_at_depth[d]
+      seen_at_depth[d] = true
+      for deeper = d + 1, max_seen_depth do
+        seen_at_depth[deeper] = nil
+      end
+      max_seen_depth = d
+    end
+  end
+
+  for i = 1, n do
     local node = nodes[i]
     local line
     if node.is_root then
@@ -76,17 +96,7 @@ local function format_nodes(nodes, multi_root)
       end
     else
       local d = node.depth
-      -- Determine whether node is the last sibling at depth d.
-      local is_last = true
-      for j = i + 1, #nodes do
-        local nd = nodes[j].depth
-        if nd < d then
-          break
-        elseif nd == d then
-          is_last = false
-          break
-        end
-      end
+      local is_last = is_last_arr[i]
       has_more[d] = not is_last
 
       local parts = {}
@@ -319,17 +329,50 @@ local function compute_unmoved_matches(old_lines, new_items)
   local n = #old_keys
   local m = #new_keys
 
-  -- For very large buffers, fall back to greedy monotonic matching to stay O(N + M).
-  if n * m > 400000 then
-    local matched = {}
+  local matched = {}
+
+  -- Trim matching leading keys in O(min(n, m)).
+  local lo = 1
+  while lo <= n and lo <= m do
+    local ok = old_keys[lo]
+    if ok ~= "" and ok == new_keys[lo] then
+      matched[lo] = true
+      lo = lo + 1
+    else
+      break
+    end
+  end
+
+  -- Trim matching trailing keys in O(min(n, m)).
+  local old_hi = n
+  local new_hi = m
+  while old_hi >= lo and new_hi >= lo do
+    local ok = old_keys[old_hi]
+    if ok ~= "" and ok == new_keys[new_hi] then
+      matched[new_hi] = true
+      old_hi = old_hi - 1
+      new_hi = new_hi - 1
+    else
+      break
+    end
+  end
+
+  local sub_n = old_hi - lo + 1
+  local sub_m = new_hi - lo + 1
+  if sub_n <= 0 or sub_m <= 0 then
+    return matched
+  end
+
+  -- For very large remaining slices, fall back to greedy monotonic matching to stay O(N + M).
+  if sub_n * sub_m > 400000 then
     local old_pos = {}
-    for i = 1, n do
+    for i = lo, old_hi do
       if old_keys[i] ~= "" and not old_pos[old_keys[i]] then
         old_pos[old_keys[i]] = i
       end
     end
-    local last_old = 0
-    for j = 1, m do
+    local last_old = lo - 1
+    for j = lo, new_hi do
       local k = new_keys[j]
       local p = k ~= "" and old_pos[k] or nil
       if p and p > last_old then
@@ -340,21 +383,23 @@ local function compute_unmoved_matches(old_lines, new_items)
     return matched
   end
 
-  -- Standard LCS DP; dp[i][j] = LCS length of old[i..n] and new[j..m]
+  -- Standard LCS DP on the trimmed middle slice old_keys[lo..old_hi] vs new_keys[lo..new_hi].
+  -- dp[i][j] = LCS length of old[lo+i-1..old_hi] and new[lo+j-1..new_hi]
   -- (suffix DP so forward reconstruction prefers earlier matches for duplicates).
   local dp = {}
-  for i = 1, n + 1 do
+  for i = 1, sub_n + 1 do
     dp[i] = {}
-    dp[i][m + 1] = 0
+    dp[i][sub_m + 1] = 0
   end
-  for j = 1, m do
-    dp[n + 1][j] = 0
+  for j = 1, sub_m do
+    dp[sub_n + 1][j] = 0
   end
 
-  for i = n, 1, -1 do
-    local ok = old_keys[i]
-    for j = m, 1, -1 do
-      local nk = new_keys[j]
+  local off = lo - 1
+  for i = sub_n, 1, -1 do
+    local ok = old_keys[off + i]
+    for j = sub_m, 1, -1 do
+      local nk = new_keys[off + j]
       if ok ~= "" and ok == nk then
         dp[i][j] = dp[i + 1][j + 1] + 1
       else
@@ -365,13 +410,12 @@ local function compute_unmoved_matches(old_lines, new_items)
     end
   end
 
-  local matched = {}
   local i, j = 1, 1
-  while i <= n and j <= m do
-    local ok = old_keys[i]
-    local nk = new_keys[j]
+  while i <= sub_n and j <= sub_m do
+    local ok = old_keys[off + i]
+    local nk = new_keys[off + j]
     if ok ~= "" and ok == nk and dp[i][j] == dp[i + 1][j + 1] + 1 then
-      matched[j] = true
+      matched[off + j] = true
       i = i + 1
       j = j + 1
     elseif dp[i + 1][j] >= dp[i][j + 1] then

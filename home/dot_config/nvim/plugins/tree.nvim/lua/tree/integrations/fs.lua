@@ -9,16 +9,26 @@ local M = {}
 local uv = vim.uv or vim.loop
 local DEFAULT_IS_WINDOWS = path_mod.DEFAULT_IS_WINDOWS
 
+local ow_checked = false
+local ow_cache = nil
+
 ---@return table|nil
 local function get_os_wrapper()
+  if ow_checked then
+    return ow_cache
+  end
+  ow_checked = true
   local loaded = package.loaded["os_wrapper"]
   if loaded ~= nil then
-    return type(loaded) == "table" and loaded or nil
+    ow_cache = type(loaded) == "table" and loaded or nil
+    return ow_cache
   end
   local ok, mod = pcall(require, "os_wrapper")
   if ok and type(mod) == "table" then
-    return mod
+    ow_cache = mod
+    return ow_cache
   end
+  ow_cache = nil
   return nil
 end
 
@@ -176,27 +186,36 @@ local function has_git()
   return git_available
 end
 
+-- Cache enclosing git repository roots across renders so parent directories
+-- are not walked repeatedly. Cleared on explicit refresh.
+local git_root_cache = {}
+
+function M.clear_git_root_cache()
+  git_root_cache = {}
+end
+
 ---Find the enclosing Git repository root for `dir` (nil if outside a repo).
 ---@param dir string
 ---@return string|nil
 local function find_git_root(dir)
+  local dkey = M.path_key(M.normalize_path(dir))
+  local cached = git_root_cache[dkey]
+  if cached ~= nil then
+    return cached or nil
+  end
   local root = vim.fs.root(dir, ".git")
-  return root and M.normalize_path(root) or nil
+  local norm = root and M.normalize_path(root) or false
+  git_root_cache[dkey] = norm
+  return norm or nil
 end
 
 local function group_paths_by_repo(paths)
   local by_repo = {}
   local repo_order = {}
-  local root_cache = {}
   for i = 1, #paths do
     local p = M.normalize_path(paths[i])
     local dir = M.dirname(p)
-    local dkey = M.path_key(dir)
-    local repo = root_cache[dkey]
-    if repo == nil then
-      repo = find_git_root(dir) or false
-      root_cache[dkey] = repo
-    end
+    local repo = find_git_root(dir)
     if repo then
       local rkey = M.path_key(repo)
       local bucket = by_repo[rkey]
@@ -258,6 +277,58 @@ function M.check_git_ignored_batch(paths)
   return ignored_keys
 end
 
+---Async variant of `check_git_ignored_batch` using `vim.system` without `:wait()`.
+---Invokes `callback(ignored_keys)` on the main loop once all repo queries finish.
+---@param paths string[]
+---@param callback fun(ignored_keys: table<string, boolean>)
+function M.check_git_ignored_batch_async(paths, callback)
+  local ignored_keys = {}
+  if not paths or #paths == 0 or not has_git() then
+    vim.schedule(function()
+      callback(ignored_keys)
+    end)
+    return
+  end
+
+  local by_repo, repo_order = group_paths_by_repo(paths)
+  local pending_buckets = {}
+  for _, rkey in ipairs(repo_order) do
+    local bucket = by_repo[rkey]
+    if #bucket.rels > 0 then
+      pending_buckets[#pending_buckets + 1] = bucket
+    end
+  end
+
+  local remaining = #pending_buckets
+  if remaining == 0 then
+    vim.schedule(function()
+      callback(ignored_keys)
+    end)
+    return
+  end
+
+  for _, bucket in ipairs(pending_buckets) do
+    local ok = pcall(vim.system, { "git", "check-ignore", "-z", "--stdin" }, {
+      cwd = bucket.root,
+      stdin = table.concat(bucket.rels, "\0") .. "\0",
+    }, vim.schedule_wrap(function(result)
+      collect_ignored_from_result(bucket, result, ignored_keys)
+      remaining = remaining - 1
+      if remaining == 0 then
+        callback(ignored_keys)
+      end
+    end))
+    if not ok then
+      remaining = remaining - 1
+      if remaining == 0 then
+        vim.schedule(function()
+          callback(ignored_keys)
+        end)
+      end
+    end
+  end
+end
+
 -- Let Git handle inherited rules, negations, and tracked files. Use one
 -- NUL-delimited query per directory, including empty directories as candidates.
 local function filter_git_ignored(dir, entries)
@@ -305,6 +376,7 @@ function M.list_dir(dir, opts)
     return {}, err and tostring(err) or ("cannot read directory: " .. norm_dir)
   end
 
+  local prefix = norm_dir:sub(-1) == "/" and norm_dir or (norm_dir .. "/")
   local entries = {}
   while true do
     local name, ftype = uv.fs_scandir_next(handle)
@@ -312,7 +384,7 @@ function M.list_dir(dir, opts)
       break
     end
     if show_hidden or name:sub(1, 1) ~= "." then
-      local full = M.join_path(norm_dir, name)
+      local full = prefix .. name
       local is_dir = ftype == "directory"
       if ftype == "link" or ftype == nil then
         local st = M.stat(full)
@@ -330,11 +402,17 @@ function M.list_dir(dir, opts)
     entries = filter_git_ignored(norm_dir, entries)
   end
 
+  local lower_names = {}
+  for i = 1, #entries do
+    local e = entries[i]
+    lower_names[e] = e.name:lower()
+  end
+
   table.sort(entries, function(a, b)
     if a.is_dir ~= b.is_dir then
       return a.is_dir
     end
-    local la, lb = a.name:lower(), b.name:lower()
+    local la, lb = lower_names[a], lower_names[b]
     if la ~= lb then
       return la < lb
     end

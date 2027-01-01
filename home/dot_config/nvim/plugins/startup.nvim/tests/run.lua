@@ -203,6 +203,41 @@ local function run_all()
     assert_eq(collected.mru_all[1].display, "~/proj-other/c.lua")
   end)
 
+  test("mru.collect skips unnecessary is_file calls once mru_all is full and skips UNC paths on Windows", function()
+    local mru = require("startup.mru")
+
+    local stat_calls = {}
+    local collected = mru.collect({
+      oldfiles = {
+        "\\\\server\\share\\slow.lua",
+        "//other-server/share/slow2.lua",
+        "C:/other/1.lua",
+        "C:/other/2.lua",
+        "C:/other/3.lua", -- should NOT be stat'd because mru_all is already full and not in cwd
+        "C:/proj/inside1.lua", -- SHOULD be stat'd because mru_cwd still needs items
+        "C:/other/4.lua", -- should NOT be stat'd
+        "C:/proj/inside2.lua", -- SHOULD be stat'd
+        "C:/proj/inside3.lua", -- loop breaks before reaching this since both lists are full
+      },
+      cwd = "C:/proj",
+      home = "C:/Users/Alice",
+      limit = 2,
+      is_windows = true,
+      is_file = function(path)
+        stat_calls[#stat_calls + 1] = path
+        return true
+      end,
+    })
+
+    assert_eq(#collected.mru_all, 2, "mru_all should reach limit")
+    assert_eq(#collected.mru_cwd, 2, "mru_cwd should reach limit")
+    assert_eq(#stat_calls, 4, "is_file must be skipped for UNC paths and non-cwd entries after mru_all is full")
+    assert_eq(stat_calls[1], "C:/other/1.lua")
+    assert_eq(stat_calls[2], "C:/other/2.lua")
+    assert_eq(stat_calls[3], "C:/proj/inside1.lua")
+    assert_eq(stat_calls[4], "C:/proj/inside2.lua")
+  end)
+
   -- Source plugin/startup.lua explicitly (in -u NONE mode plugin/ is not auto-sourced).
   vim.cmd("runtime plugin/startup.lua")
 

@@ -10,6 +10,16 @@ local ws_integration = require("tree.integrations.workspace")
 local M = {}
 
 local DECORATION_NS = vim.api.nvim_create_namespace("tree_nvim_decorations")
+local ICON_OPTS = { default = true }
+local devicons_cache = nil -- false when unavailable, table when loaded
+
+local function get_devicons()
+  if devicons_cache == nil then
+    local ok, mod = pcall(require, "nvim-web-devicons")
+    devicons_cache = (ok and type(mod) == "table") and mod or false
+  end
+  return devicons_cache or nil
+end
 local HIGHLIGHT_LINKS = {
   TreeRoot = "Title",
   TreeDirectory = "Directory",
@@ -85,7 +95,7 @@ end
 ---@param line_meta table
 local function apply_decorations(buf, line_meta)
   vim.api.nvim_buf_clear_namespace(buf, DECORATION_NS, 0, -1)
-  local has_icons, devicons = pcall(require, "nvim-web-devicons")
+  local devicons = get_devicons()
 
   local function highlight(row, first, last, group)
     if first < last then
@@ -95,13 +105,13 @@ local function apply_decorations(buf, line_meta)
 
   for i, meta in ipairs(line_meta.lines) do
     local row = i - 1
-    local prefix = meta.raw:match("^/%d+%s+") or ""
-    if #prefix > 0 then
-      vim.api.nvim_buf_set_extmark(buf, DECORATION_NS, row, 0, { end_col = #prefix, conceal = "" })
+    local prefix_len = meta.id and (#meta.id + 2) or 0
+    if prefix_len > 0 then
+      vim.api.nvim_buf_set_extmark(buf, DECORATION_NS, row, 0, { end_col = prefix_len, conceal = "" })
     end
 
     local marker_col = meta.name_col - meta.marker_width
-    highlight(row, #prefix, marker_col, "TreeGuide")
+    highlight(row, prefix_len, marker_col, "TreeGuide")
     highlight(row, marker_col, meta.name_col, "TreeToggle")
 
     local name_hl = meta.is_root and "TreeRoot" or (meta.is_dir and "TreeDirectory" or nil)
@@ -109,14 +119,14 @@ local function apply_decorations(buf, line_meta)
       highlight(row, meta.name_col, #meta.raw, name_hl)
     end
 
-    if has_icons then
+    if devicons then
       local icon, icon_hl
       if meta.is_dir then
         icon = meta.is_expanded and "󰝰" or "󰉋"
         icon_hl = name_hl
       else
         -- Prefer the underlying file type for chezmoi templates like config.yaml.tmpl.
-        icon, icon_hl = devicons.get_icon((meta.name:gsub("%.tmpl$", "")), nil, { default = true })
+        icon, icon_hl = devicons.get_icon((meta.name:gsub("%.tmpl$", "")), nil, ICON_OPTS)
       end
       if icon then
         if meta.marker_width > 0 then
@@ -144,9 +154,6 @@ local function apply_window_options(win)
   vim.wo[win].conceallevel = 3
   vim.wo[win].concealcursor = "nvic"
   vim.wo[win].wrap = false
-  vim.api.nvim_win_call(win, function()
-    pcall(vim.cmd, [[syntax match TreeEntryId "^/\d\+ " conceal]])
-  end)
 end
 
 ---@param roots { name: string, path: string }[]
@@ -163,6 +170,9 @@ end
 ---@param buf integer
 ---@param name string
 local function set_unique_buf_name(buf, name)
+  if vim.api.nvim_buf_get_name(buf) == name then
+    return
+  end
   for _, other in ipairs(vim.api.nvim_list_bufs()) do
     if other ~= buf and vim.api.nvim_buf_is_valid(other) and vim.api.nvim_buf_get_name(other) == name then
       local visible = #vim.fn.win_findbuf(other) > 0
@@ -186,10 +196,8 @@ local function render_buffer(state, focus_path)
     return
   end
 
-  if state.show_hidden then
-    -- Showing hidden files needs no git ignore check; render immediately.
-    state.git_ignored = nil
-  end
+  local gen = (state.render_gen or 0) + 1
+  state.render_gen = gen
 
   -- Pre-scan all expanded directories using pure libuv fs_scandir.
   local dir_entries = {}
@@ -223,6 +231,7 @@ local function render_buffer(state, focus_path)
     end
   end
 
+  local async_uncached = nil
   if not state.show_hidden and #candidate_paths > 0 then
     -- Reuse cached git ignore decisions for paths already checked in this
     -- session; only query git for newly discovered paths (or after refresh).
@@ -236,17 +245,13 @@ local function render_buffer(state, focus_path)
       end
     end
     if #uncached > 0 then
-      local ignored_keys = fs.check_git_ignored_batch(uncached)
-      for i = 1, #uncached do
-        local k = fs.path_key(uncached[i])
-        cache[k] = ignored_keys[k] == true
-      end
+      async_uncached = uncached
     end
 
     for dkey, entries in pairs(dir_entries) do
       local kept = {}
       for i = 1, #entries do
-        if not cache[fs.path_key(entries[i].path)] then
+        if cache[fs.path_key(entries[i].path)] ~= true then
           kept[#kept + 1] = entries[i]
         end
       end
@@ -297,6 +302,38 @@ local function render_buffer(state, focus_path)
     local cur = vim.api.nvim_win_get_cursor(win)
     local row = target_row or math.min(cur[1], math.max(1, #result.lines))
     pcall(vim.api.nvim_win_set_cursor, win, { row, 0 })
+  end
+
+  if async_uncached then
+    local cache = state.git_ignore_cache
+    fs.check_git_ignored_batch_async(async_uncached, function(ignored_keys)
+      local any_ignored = false
+      for i = 1, #async_uncached do
+        local k = fs.path_key(async_uncached[i])
+        local is_ignored = ignored_keys[k] == true
+        cache[k] = is_ignored
+        if is_ignored then
+          any_ignored = true
+        end
+      end
+      if
+        any_ignored
+        and state.render_gen == gen
+        and state.git_ignore_cache == cache
+        and not state.show_hidden
+        and vim.api.nvim_buf_is_valid(buf)
+        and not vim.bo[buf].modified
+      then
+        local cur_win = vim.fn.bufwinid(buf)
+        local cur_focus = focus_path
+        if not cur_focus and cur_win ~= -1 and vim.api.nvim_win_is_valid(cur_win) then
+          local cur_row = vim.api.nvim_win_get_cursor(cur_win)[1]
+          local cur_meta = state.line_meta and state.line_meta.lines and state.line_meta.lines[cur_row]
+          cur_focus = cur_meta and cur_meta.path or nil
+        end
+        render_buffer(state, cur_focus)
+      end
+    end)
   end
 end
 
@@ -563,7 +600,9 @@ local function on_paste(state)
   local before = vim.api.nvim_buf_line_count(buf)
   local count_prefix = count > 1 and tostring(count) or ""
   local paste_cmd = (reg and reg ~= "" and ('"' .. reg .. count_prefix .. "p")) or (count_prefix .. "p")
+  state.reformatting = true
   local ok, err = pcall(vim.cmd, "normal! " .. paste_cmd)
+  state.reformatting = false
   if not ok then
     vim.notify("tree.nvim: " .. tostring(err), vim.log.levels.WARN)
     return
@@ -747,6 +786,7 @@ end
 function M.refresh()
   local state = states[vim.api.nvim_get_current_buf()]
   if state then
+    fs.clear_git_root_cache()
     state.git_ignore_cache = nil
     render_buffer(state)
   end
