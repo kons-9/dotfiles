@@ -10,9 +10,10 @@ end
 
 function M.attach_buffer(snapshot, diagnostics)
   local candidates = {}
+  local root = context.canonical_root(snapshot.cwd)
   for _, buf in ipairs(api.nvim_list_bufs()) do
     if vim.bo[buf].buflisted then
-      local path = context.buffer_path(buf, snapshot.cwd)
+      local path = context.buffer_path(buf, snapshot.cwd, root)
       if path and (not diagnostics or #vim.diagnostic.get(buf) > 0) then
         candidates[#candidates + 1] = { buf = buf, path = path }
       end

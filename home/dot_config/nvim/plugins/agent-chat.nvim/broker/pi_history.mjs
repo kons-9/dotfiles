@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { link, lstat, open, opendir, realpath, stat, unlink } from 'node:fs/promises';
 import { homedir } from 'node:os';
@@ -15,6 +15,7 @@ const maxHeaderBytes = 64 * 1024;
 const maxSessionBytes = 32 * 1024 * 1024;
 const maxScanBytes = 128 * 1024 * 1024;
 const maxResults = 200;
+const maxCacheEntries = 2000;
 const readFlags = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const validId = (id) => typeof id === 'string' && id.length <= 255
@@ -24,6 +25,34 @@ const readTimestamp = (value) => typeof value === 'string' ? Date.parse(value) :
 const sameFile = (a, b) => a.dev === b.dev && a.ino === b.ino && a.birthtimeNs === b.birthtimeNs;
 const regular = (entry) => entry.isFile() && entry.nlink === 1n;
 const skippable = (error) => ['ENOENT', 'ENOTDIR', 'EACCES', 'EPERM', 'ELOOP', 'PI_SESSION_FILE'].includes(error.code);
+const metadataCache = new Map();
+
+function metadataCacheKey(path, entry) {
+  return `${pathKey(path)}\0${entry.mtimeNs}\0${entry.size}`;
+}
+
+function getCachedMetadata(path, entry) {
+  const key = metadataCacheKey(path, entry);
+  const cached = metadataCache.get(key);
+  if (!cached || !sameFile(cached, entry)) return undefined;
+  metadataCache.delete(key);
+  metadataCache.set(key, cached);
+  return cached;
+}
+
+function setCachedMetadata(path, entry, value) {
+  const key = metadataCacheKey(path, entry);
+  metadataCache.delete(key);
+  metadataCache.set(key, { ...value, dev: entry.dev, ino: entry.ino, birthtimeNs: entry.birthtimeNs,
+    size: entry.size, mtimeNs: entry.mtimeNs });
+  while (metadataCache.size > maxCacheEntries) {
+    metadataCache.delete(metadataCache.keys().next().value);
+  }
+}
+
+function hashBytes(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
+}
 
 function fileError(message) {
   return Object.assign(new Error(message), { code: 'PI_SESSION_FILE' });
@@ -92,11 +121,11 @@ async function withSource(candidate, read) {
   }
 }
 
-async function readBytes(handle, length) {
+async function readBytes(handle, length, position = 0) {
   const buffer = Buffer.allocUnsafe(length);
   let offset = 0;
   while (offset < length) {
-    const { bytesRead } = await handle.read(buffer, offset, length - offset, offset);
+    const { bytesRead } = await handle.read(buffer, offset, length - offset, position + offset);
     if (!bytesRead) break;
     offset += bytesRead;
   }
@@ -106,18 +135,20 @@ async function readBytes(handle, length) {
 async function readHeader(handle, size, charge) {
   const buffer = Buffer.allocUnsafe(Math.min(size, maxHeaderBytes));
   let offset = 0;
+  let charged = 0;
   while (offset < buffer.length) {
     // Most headers fit in the first KiB. Do not count 64 KiB of unrelated
     // transcript body for every file in the shared session store.
     const length = Math.min(Math.max(1024, offset), buffer.length - offset);
     charge(length);
+    charged += length;
     const { bytesRead } = await handle.read(buffer, offset, length, offset);
     if (!bytesRead) break;
     const chunk = buffer.subarray(offset, offset + bytesRead);
     offset += bytesRead;
     if (chunk.includes(10)) break;
   }
-  return buffer.subarray(0, offset);
+  return { bytes: buffer.subarray(0, offset), charged };
 }
 
 function parseHeader(bytes, path) {
@@ -162,13 +193,33 @@ async function scanSessions(target, sourceId) {
       } else if (entry.isFile() && entry.name.endsWith('.jsonl')) {
         const candidate = { folder, path };
         try {
-          await withSource(candidate, async (handle, entry) => {
-            const { header } = parseHeader(await readHeader(handle, Number(entry.size), charge), path);
-            if (sourceId !== undefined && sourceId !== header.id) return;
-            if (!(await matchesWorkspace(header.cwd, target))) { mismatch = true; return; }
-            // Do not resolve ambiguous IDs by filesystem enumeration order.
-            matches.set(header.id, matches.has(header.id) ? null : { ...candidate, entry, id: header.id });
-          });
+          await directory(folder.path, folder.entry);
+          const statEntry = await lstat(path, { bigint: true });
+          if (!regular(statEntry) || pathKey(await realpath(path)) !== pathKey(path)) {
+            throw fileError(`Unsafe or changed Pi session file: ${path}`);
+          }
+          const cached = getCachedMetadata(path, statEntry);
+          let header;
+          if (cached) {
+            charge(cached.headerCharge);
+            header = cached.header;
+            if (!header) throw fileError(`Invalid Pi session header: ${path}`);
+          } else {
+            await withSource({ ...candidate, entry: statEntry }, async (handle, opened) => {
+              const { bytes, charged } = await readHeader(handle, Number(opened.size), charge);
+              try {
+                ({ header } = parseHeader(bytes, path));
+              } catch (error) {
+                if (error.code === 'PI_SESSION_FILE') setCachedMetadata(path, opened, { headerCharge: charged, header: null });
+                throw error;
+              }
+              setCachedMetadata(path, opened, { headerCharge: charged, header });
+            });
+          }
+          if (sourceId !== undefined && sourceId !== header.id) continue;
+          if (!(await matchesWorkspace(header.cwd, target))) { mismatch = true; continue; }
+          // Do not resolve ambiguous IDs by filesystem enumeration order.
+          matches.set(header.id, matches.has(header.id) ? null : { ...candidate, entry: statEntry, id: header.id });
         } catch (error) { if (!skippable(error)) throw error; }
       }
     }
@@ -214,7 +265,33 @@ function collectReplayAnchors(content, anchors, order) {
   return order;
 }
 
-async function readSession(candidate, target, charge, withReplay = false) {
+async function readSession(candidate, target, charge, { withReplay = false, needBody = true } = {}) {
+  if (!withReplay && !needBody) {
+    await directory(candidate.folder.path, candidate.folder.entry);
+    const statEntry = await lstat(candidate.path, { bigint: true });
+    if (!regular(statEntry) || (candidate.entry && !sameFile(statEntry, candidate.entry)) ||
+        pathKey(await realpath(candidate.path)) !== pathKey(candidate.path)) {
+      throw fileError(`Unsafe or changed Pi session file: ${candidate.path}`);
+    }
+    const cached = getCachedMetadata(candidate.path, statEntry);
+    if (cached && cached.bodyValidated) {
+      if (statEntry.size > maxSessionBytes) throw fileError(`Pi session exceeds the ${maxSessionBytes}-byte limit: ${candidate.path}`);
+      charge(Number(statEntry.size));
+      if (!cached.bodyValid) throw fileError(cached.bodyError);
+      if (candidate.id !== cached.header.id || !(await matchesWorkspace(cached.header.cwd, target))) {
+        throw fileError(`Pi session ID or workspace changed: ${candidate.path}`);
+      }
+      return {
+        header: cached.header,
+        title: cached.title,
+        updatedAt: cached.updatedAt,
+        bodyLength: cached.bodyLength,
+        bodyHash: cached.bodyHash,
+        bodyStart: cached.bodyStart,
+        bodyEnd: cached.bodyEnd,
+      };
+    }
+  }
   return withSource(candidate, async (handle, entry) => {
     if (entry.size > maxSessionBytes) throw fileError(`Pi session exceeds the ${maxSessionBytes}-byte limit: ${candidate.path}`);
     const size = Number(entry.size);
@@ -223,6 +300,8 @@ async function readSession(candidate, target, charge, withReplay = false) {
     const bytes = await readBytes(handle, size);
     if (bytes.length !== size) throw fileError(`Pi session shrank while being read: ${candidate.path}`);
     const { header, bodyStart } = parseHeader(bytes, candidate.path);
+    const existing = getCachedMetadata(candidate.path, entry);
+    const headerCharge = existing?.headerCharge ?? Math.min(size, Math.max(1024, bodyStart));
     if (candidate.id !== header.id || !(await matchesWorkspace(header.cwd, target))) {
       throw fileError(`Pi session ID or workspace changed: ${candidate.path}`);
     }
@@ -236,7 +315,11 @@ async function readSession(candidate, target, charge, withReplay = false) {
       const newline = bytes.indexOf(10, start);
       const raw = bytes.subarray(start, newline < 0 ? bytes.length : newline);
       let record;
-      const corrupt = () => fileError(`Invalid Pi session record at line ${line}: ${candidate.path}`);
+      const corrupt = () => {
+        const error = fileError(`Invalid Pi session record at line ${line}: ${candidate.path}`);
+        setCachedMetadata(candidate.path, entry, { headerCharge, header, bodyValidated: true, bodyValid: false, bodyError: error.message });
+        return error;
+      };
       try {
         const text = utf8.decode(raw);
         if (text.trim()) record = JSON.parse(text);
@@ -261,33 +344,58 @@ async function readSession(candidate, target, charge, withReplay = false) {
       start = newline < 0 ? bytes.length : newline + 1;
     }
     const title = (name || firstMessage || 'Untitled Pi session').replace(/\s+/g, ' ').slice(0, 160);
-    return { header, title, updatedAt: new Date(Number.isFinite(updatedAt) ? updatedAt : Number(entry.mtimeMs)).toISOString(),
-      body: bytes.subarray(bodyStart, end), replayAnchors };
+    const updatedIso = new Date(Number.isFinite(updatedAt) ? updatedAt : Number(entry.mtimeMs)).toISOString();
+    const body = bytes.subarray(bodyStart, end);
+    // A copy may add a final LF to an otherwise unchanged transcript.
+    const trimmed = body.at(-1) === 10 ? body.subarray(0, -1) : body;
+    const bodyHash = hashBytes(trimmed);
+    const bodyEnd = bodyStart + trimmed.length;
+    setCachedMetadata(candidate.path, entry, {
+      headerCharge,
+      header,
+      title,
+      updatedAt: updatedIso,
+      bodyValidated: true,
+      bodyValid: true,
+      bodyLength: trimmed.length,
+      bodyHash,
+      bodyStart,
+      bodyEnd,
+    });
+    return {
+      header,
+      title,
+      updatedAt: updatedIso,
+      body,
+      bodyLength: trimmed.length,
+      bodyHash,
+      bodyStart,
+      bodyEnd,
+      replayAnchors,
+    };
   });
 }
 
 // Match the scope of Pi's session stats (all persisted entries, not just the
 // current branch). Count ledger charges, never the receipt in tool details:
 // the same child can appear in a launch, completion and subsequent wait.
-function recordedCosts(bytes) {
-  let main = 0;
-  let sub = 0;
-  let reported = false;
+function accumulateCosts(bytes, state = { main: 0, sub: 0, reported: false }) {
+  let { main, sub, reported } = state;
   for (const line of utf8.decode(bytes).split('\n')) {
     if (!line.trim()) continue;
     const entry = JSON.parse(line);
-    if (!entry || typeof entry.type !== 'string' || entry.type === 'session') return;
+    if (!entry || typeof entry.type !== 'string' || entry.type === 'session') return null;
     const message = entry.type === 'message' ? entry.message : null;
     let usage, owner;
     if (message?.role === 'assistant') {
-      if (!message.usage) return;
+      if (!message.usage) return null;
       usage = message.usage;
       owner = 'main';
     } else if (message?.role === 'toolResult') {
       usage = message.usage;
       if (typeof message.toolName === 'string' && /^subagent(?:_\w+)?$/.test(message.toolName)) owner = 'sub';
     } else if (entry.type === 'usage') {
-      if (!entry.usage) return;
+      if (!entry.usage) return null;
       usage = entry.usage;
       if (entry.kind === 'subagent') owner = 'sub';
       if (entry.kind === 'cache_warm') owner = 'main';
@@ -297,32 +405,123 @@ function recordedCosts(bytes) {
     }
     if (usage == null) continue;
     const cost = usage.cost?.total;
-    if (!Number.isFinite(cost) || cost < 0 || (!owner && cost !== 0)) return;
+    if (!Number.isFinite(cost) || cost < 0 || (!owner && cost !== 0)) return null;
     if (!owner) continue;
     reported = true;
     if (owner === 'main') main += cost;
     else sub += cost;
   }
-  if (reported && Number.isFinite(main + sub)) return { main, sub, currency: 'USD' };
+  if (!Number.isFinite(main + sub)) return null;
+  return { main, sub, reported };
 }
 
 export function piSessionCostReader(cwd, id) {
-  let target, candidate;
+  let target, candidate, tracker;
   return async () => {
     if (!validId(id)) return;
     target ??= await workspace(cwd);
-    if (!candidate) candidate = (await scanSessions(target, id)).matches.get(id);
+    if (!candidate) {
+      candidate = (await scanSessions(target, id)).matches.get(id);
+      tracker = undefined;
+    }
     if (!candidate) return;
     try {
       return await withSource(candidate, async (handle, entry) => {
-        if (entry.size > maxSessionBytes) return;
-        const bytes = await readBytes(handle, Number(entry.size));
-        if (bytes.length !== Number(entry.size)) return;
+        if (entry.size > maxSessionBytes) {
+          tracker = undefined;
+          return;
+        }
+        const size = Number(entry.size);
+        const canIncremental = tracker && tracker.dev === entry.dev && tracker.ino === entry.ino &&
+          tracker.birthtimeNs === entry.birthtimeNs && size >= tracker.size;
+        if (canIncremental) {
+          if (size === tracker.size) {
+            if (tracker.mtimeNs === entry.mtimeNs) {
+              return tracker.resultReported ? { main: tracker.resultMain, sub: tracker.resultSub, currency: 'USD' } : undefined;
+            }
+          } else {
+            const verifyLen = Math.min(tracker.tail.length, tracker.offset);
+            const verifyStart = tracker.offset - verifyLen;
+            const deltaLength = size - verifyStart;
+            const chunk = await readBytes(handle, deltaLength, verifyStart);
+            if (chunk.length !== deltaLength) {
+              tracker = undefined;
+              return;
+            }
+            if (chunk.subarray(0, verifyLen).equals(tracker.tail)) {
+              const delta = chunk.subarray(verifyLen);
+              const next = accumulateCosts(delta, tracker);
+              if (!next) {
+                tracker = undefined;
+                return;
+              }
+              const lastNewline = delta.lastIndexOf(10);
+              const hasTrailing = lastNewline < delta.length - 1;
+              const complete = hasTrailing
+                ? (lastNewline >= 0 ? accumulateCosts(delta.subarray(0, lastNewline + 1), tracker) : tracker)
+                : next;
+              if (!complete) {
+                tracker = undefined;
+                return;
+              }
+              const nextOffset = lastNewline < 0 ? tracker.offset : tracker.offset + lastNewline + 1;
+              const nextTailEnd = verifyLen + (nextOffset - tracker.offset);
+              const nextTail = nextTailEnd === verifyLen
+                ? tracker.tail
+                : Buffer.from(chunk.subarray(Math.max(0, nextTailEnd - 64), nextTailEnd));
+              tracker = {
+                main: complete.main,
+                sub: complete.sub,
+                reported: complete.reported,
+                resultMain: next.main,
+                resultSub: next.sub,
+                resultReported: next.reported,
+                dev: entry.dev,
+                ino: entry.ino,
+                birthtimeNs: entry.birthtimeNs,
+                mtimeNs: entry.mtimeNs,
+                size,
+                offset: nextOffset,
+                tail: nextTail,
+              };
+              return next.reported ? { main: next.main, sub: next.sub, currency: 'USD' } : undefined;
+            }
+          }
+        }
+        tracker = undefined;
+        const bytes = await readBytes(handle, size);
+        if (bytes.length !== size) return;
         const { header, bodyStart } = parseHeader(bytes, candidate.path);
         if (header.id !== id || !(await matchesWorkspace(header.cwd, target))) return;
-        return recordedCosts(bytes.subarray(bodyStart));
+        const body = bytes.subarray(bodyStart);
+        const totals = accumulateCosts(body);
+        if (!totals) return;
+        const lastNewline = body.lastIndexOf(10);
+        const hasTrailing = lastNewline < body.length - 1;
+        const complete = hasTrailing
+          ? (lastNewline >= 0 ? accumulateCosts(body.subarray(0, lastNewline + 1)) : { main: 0, sub: 0, reported: false })
+          : totals;
+        if (!complete) return;
+        const nextOffset = lastNewline < 0 ? bodyStart : bodyStart + lastNewline + 1;
+        tracker = {
+          main: complete.main,
+          sub: complete.sub,
+          reported: complete.reported,
+          resultMain: totals.main,
+          resultSub: totals.sub,
+          resultReported: totals.reported,
+          dev: entry.dev,
+          ino: entry.ino,
+          birthtimeNs: entry.birthtimeNs,
+          mtimeNs: entry.mtimeNs,
+          size,
+          offset: nextOffset,
+          tail: Buffer.from(bytes.subarray(Math.max(0, nextOffset - 64), nextOffset)),
+        };
+        return totals.reported ? { main: totals.main, sub: totals.sub, currency: 'USD' } : undefined;
       });
     } catch (error) {
+      tracker = undefined;
       if (!skippable(error) && !(error instanceof SyntaxError || error instanceof TypeError)) throw error;
       if (skippable(error)) candidate = undefined;
     }
@@ -412,6 +611,28 @@ function isStrictTranscriptPrefix(prefix, transcript) {
     prefix.equals(transcript.subarray(0, length));
 }
 
+async function hasStrictTranscriptPrefix(smaller, larger) {
+  const length = smaller.bodyLength;
+  if (length >= larger.bodyLength) return false;
+  if (length === 0) return true;
+  if (smaller.bytes && larger.bytes) return isStrictTranscriptPrefix(smaller.bytes, larger.bytes);
+  try {
+    const largerPrefix = await withSource(larger.candidate, async (handle, entry) => {
+      if (!sameFile(entry, larger.candidate.entry) || entry.mtimeNs !== larger.candidate.entry.mtimeNs ||
+          entry.size !== larger.candidate.entry.size) {
+        return null;
+      }
+      const bytes = await readBytes(handle, length + 1, larger.bodyStart);
+      return bytes.length === length + 1 ? bytes : null;
+    });
+    if (!largerPrefix || largerPrefix[length] !== 10) return false;
+    return hashBytes(largerPrefix.subarray(0, length)) === smaller.bodyHash;
+  } catch (error) {
+    if (!skippable(error)) throw error;
+    return false;
+  }
+}
+
 export async function listPiSessions(cwd, openIds) {
   const target = await workspace(cwd);
   const { matches, charge } = await scanSessions(target);
@@ -423,15 +644,22 @@ export async function listPiSessions(cwd, openIds) {
     .sort((a, b) => Number(b.entry.mtimeNs - a.entry.mtimeNs) || a.id.localeCompare(b.id));
   for (const candidate of candidates) {
     try {
-      const { title, updatedAt, header, body } = await readSession(candidate, target, charge);
+      const { title, updatedAt, header, body, bodyLength, bodyHash, bodyStart } =
+        await readSession(candidate, target, charge, { needBody: false });
       if (openIds && isSubagentSessionTitle(title)) continue;
       const item = { sessionId: candidate.id, title, updatedAt };
       sessions.push(item);
       if (openIds) {
-        // A copy may add a final LF to an otherwise unchanged transcript.
-        const bytes = body.at(-1) === 10 ? body.subarray(0, -1) : body;
-        // Total retained transcript bytes are bounded by the workspace scan budget.
-        byPath.set(pathKey(candidate.path), { item, parent: absoluteWorkspace(header.parentSession), bytes });
+        const bytes = body ? (body.at(-1) === 10 ? body.subarray(0, -1) : body) : undefined;
+        byPath.set(pathKey(candidate.path), {
+          item,
+          candidate,
+          parent: absoluteWorkspace(header.parentSession),
+          bodyLength,
+          bodyHash,
+          bodyStart,
+          bytes,
+        });
       }
     } catch (error) {
       // The header scan must finish to detect ambiguous IDs; the body scan
@@ -457,12 +685,11 @@ export async function listPiSessions(cwd, openIds) {
     for (const node of nodes) {
       const parent = node.parent && byPath.get(pathKey(node.parent));
       if (!parent || parent === node) continue;
-      if (parent.bytes.equals(node.bytes)) {
-        root(node).root = root(parent);
-      } else if (isStrictTranscriptPrefix(parent.bytes, node.bytes)) {
-        shorter.push(parent);
-      } else if (isStrictTranscriptPrefix(node.bytes, parent.bytes)) {
-        shorter.push(node);
+      if (parent.bodyLength === node.bodyLength) {
+        if (parent.bodyHash === node.bodyHash) root(node).root = root(parent);
+      } else {
+        const [smaller, larger] = parent.bodyLength < node.bodyLength ? [parent, node] : [node, parent];
+        if (await hasStrictTranscriptPrefix(smaller, larger)) shorter.push(smaller);
       }
     }
     const hidden = new Set(shorter.map(root));
@@ -482,7 +709,7 @@ export async function forkPiSession(cwd, sourceId) {
   const source = matches.get(sourceId);
   if (source === null) throw new Error(`Ambiguous Pi source session ID: ${sourceId}`);
   if (!source) throw new Error(`Pi source session ${mismatch ? 'belongs to a different workspace' : 'not found'}: ${sourceId}`);
-  const { header, title, body, replayAnchors } = await readSession(source, target, charge, true);
+  const { header, title, body, replayAnchors } = await readSession(source, target, charge, { withReplay: true });
   const sessionId = randomUUID();
   const timestamp = new Date().toISOString();
   const path = join(source.folder.path, `${timestamp.replace(/[:.]/g, '-')}_${sessionId}.jsonl`);

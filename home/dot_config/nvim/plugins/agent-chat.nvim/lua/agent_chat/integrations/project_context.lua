@@ -1,7 +1,9 @@
 local M = {}
 local uv, fs = vim.uv, vim.fs
 local windows = vim.fn.has("win32") == 1
-local filenames = { "AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD" }
+local filenames = windows
+  and { "AGENTS.override.md", "AGENTS.md", "CLAUDE.md" }
+  or { "AGENTS.override.md", "AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD" }
 
 local function normalize(path)
   return fs.normalize(path, { expand_env = false })

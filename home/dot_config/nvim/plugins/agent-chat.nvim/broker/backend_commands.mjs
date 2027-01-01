@@ -104,6 +104,7 @@ export function createExecutableResolver({ env = process.env, node = process.exe
     }
   }
 
+  const toolCache = new Map();
   let mise;
   const misePath = () => (mise ??= findMise() ?? null);
 
@@ -117,7 +118,7 @@ export function createExecutableResolver({ env = process.env, node = process.exe
     };
   }
 
-  async function toolPath(tool, label = tool) {
+  async function resolveToolPath(tool, label = tool) {
     const direct = lookup(tool);
     if (direct) return direct;
     const mise = misePath();
@@ -137,6 +138,22 @@ export function createExecutableResolver({ env = process.env, node = process.exe
     throw new Error(`${label} was not found on PATH${mise ? ' or among installed mise tools' : ' (mise not found)'}`);
   }
 
+  function toolPath(tool, label = tool) {
+    const cached = toolCache.get(tool);
+    if (cached) return cached;
+    const pending = resolveToolPath(tool, label).catch((error) => {
+      if (toolCache.get(tool) === pending) toolCache.delete(tool);
+      throw error;
+    });
+    toolCache.set(tool, pending);
+    return pending;
+  }
+
+  function clearCache() {
+    toolCache.clear();
+    mise = undefined;
+  }
+
   const piCommand = value('PI_ACP_PI_COMMAND');
   const overrideFor = ({ override }) => argvOverride(override, value(override));
   const piPath = () => toolPath('pi', 'Pi (required by pi-acp)');
@@ -146,10 +163,11 @@ export function createExecutableResolver({ env = process.env, node = process.exe
     const override = overrideFor(config);
     // Overrides are trusted process configuration and retain their direct argv launch.
     if (override) return { command: override[0], args: override.slice(1), options: { env: childEnv } };
-    const command = await toolPath(config.tool);
-    const env = backend === 'pi' && piCommand === undefined
-      ? withEnv(childEnv, { PI_ACP_PI_COMMAND: await piPath() }) : childEnv;
-    return invocation(command, config.args, env);
+    if (backend === 'pi' && piCommand === undefined) {
+      const [command, pi] = await Promise.all([toolPath(config.tool), piPath()]);
+      return invocation(command, config.args, withEnv(childEnv, { PI_ACP_PI_COMMAND: pi }));
+    }
+    return invocation(await toolPath(config.tool), config.args, childEnv);
   }
 
   function configuredPath(command, label) {
@@ -178,5 +196,5 @@ export function createExecutableResolver({ env = process.env, node = process.exe
     return diagnostics;
   }
 
-  return { launch, check };
+  return { launch, check, clearCache };
 }

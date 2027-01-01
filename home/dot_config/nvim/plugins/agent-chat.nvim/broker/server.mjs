@@ -992,6 +992,7 @@ async function run(descriptor) {
   const guard = `${descriptor}.lock`;
   const token = randomBytes(32).toString('hex');
   const tokenBytes = Buffer.from(token);
+  const resolver = createExecutableResolver();
   const sessions = new Map();
   const clients = new Set();
   const starting = new Set();
@@ -1017,7 +1018,7 @@ async function run(descriptor) {
     let session;
     try {
       if (closing) throw new Error('Broker is shutting down');
-      const executable = await createExecutableResolver().launch(backend);
+      const executable = await resolver.launch(backend);
       if (closing) throw new Error('Broker is shutting down');
       session = new Session(backend, cwd, executable);
       starting.add(session);
@@ -1026,6 +1027,7 @@ async function run(descriptor) {
       sessions.set(session.snapshot.id, session);
       return session;
     } catch (error) {
+      if (error?.code === 'ENOENT') resolver.clearCache();
       const child = session?.acp.child;
       const closed = child && child.exitCode === null && child.signalCode === null
         ? once(child, 'close').catch(() => {}) : undefined;

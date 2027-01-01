@@ -2,6 +2,9 @@ local M = {}
 local api, uv, fs = vim.api, vim.uv, vim.fs
 local windows = vim.fn.has("win32") == 1
 local max_comment_bytes = 16 * 1024
+local git_root_cache = {}
+local entries_by_root = {}
+local rendered_bufs = {}
 
 local function report(message)
   vim.notify(message, vim.log.levels.WARN, { title = "AgentChat Review" })
@@ -21,9 +24,31 @@ local function real_dir(path)
 end
 
 local function git_root(path)
+  local key = path_key(path)
+  local cached = git_root_cache[key]
+  if cached ~= nil then return cached or nil end
   -- A .git file also marks a linked worktree, which has its own review comments.
   local root = fs.root(path, ".git")
-  return root and real_dir(root)
+  local resolved = root and real_dir(root) or nil
+  git_root_cache[key] = resolved or false
+  return resolved
+end
+
+local function stat_mtime_key(stat)
+  if not stat or not stat.mtime then return nil end
+  return tostring(stat.mtime.sec) .. ":" .. tostring(stat.mtime.nsec)
+end
+
+local function store_root()
+  return fs.joinpath(vim.fn.stdpath("state"), "agent_chat_review")
+end
+
+local function invalidate_entries(root)
+  if root then
+    entries_by_root[path_key(root)] = nil
+  else
+    entries_by_root = {}
+  end
 end
 
 local function workspace_root(cwd)
@@ -97,6 +122,7 @@ local function store_path(root, create)
     local ok, err = pcall(vim.fn.mkdir, state, "p", 448)
     if not ok then return nil, err end
   end
+  local last_stat
   for _, dir in ipairs({ store, workspace }) do
     if create then
       local ok, err, code = uv.fs_mkdir(dir, 448) -- 0700
@@ -106,8 +132,9 @@ local function store_path(root, create)
     if not stat and code == "ENOENT" and not create then return nil end
     if not stat then return nil, err end
     if stat.type ~= "directory" then return nil, "Not a review state directory: " .. dir end
+    last_stat = stat
   end
-  return workspace
+  return workspace, nil, last_stat
 end
 
 local function atomic_write(dir, path, item)
@@ -160,27 +187,36 @@ local function read_item(path)
 end
 
 local function load_entries(root)
-  local dir, dir_err = store_path(root)
+  local dir, dir_err, stat = store_path(root)
   if dir_err then return nil, dir_err end
+  local root_id = path_key(root)
+  if not dir then
+    entries_by_root[root_id] = nil
+    return {}
+  end
+  local mtime = stat_mtime_key(stat)
+  local cached = entries_by_root[root_id]
+  if cached and cached.dir == dir and cached.mtime == mtime then
+    return cached.entries
+  end
   local entries = {}
-  if dir then
-    local scan, err = uv.fs_scandir(dir)
-    if not scan then return nil, err end
-    while true do
-      local name = uv.fs_scandir_next(scan)
-      if not name then break end
-      if name:match("^%x+%.json$") then
-        local path = fs.joinpath(dir, name)
-        local item, read_err, code = read_item(path)
-        if item then
-          entries[#entries + 1] = { name = name, item = item }
-        elseif code ~= "ENOENT" then
-          return nil, read_err
-        end
+  local scan, err = uv.fs_scandir(dir)
+  if not scan then return nil, err end
+  while true do
+    local name = uv.fs_scandir_next(scan)
+    if not name then break end
+    if name:match("^%x+%.json$") then
+      local path = fs.joinpath(dir, name)
+      local item, read_err, code = read_item(path)
+      if item then
+        entries[#entries + 1] = { name = name, item = item }
+      elseif code ~= "ENOENT" then
+        return nil, read_err
       end
     end
-    table.sort(entries, function(a, b) return a.name < b.name end)
   end
+  table.sort(entries, function(a, b) return a.name < b.name end)
+  entries_by_root[root_id] = { dir = dir, mtime = mtime, entries = entries }
   return entries
 end
 
@@ -193,6 +229,16 @@ local function load(cwd)
   return entries, nil, root
 end
 
+local function has_rendered_marks(buf)
+  if rendered_bufs[buf] then return true end
+  local ns = api.nvim_get_namespaces()["agent_chat.review_comments"]
+  if ns and #api.nvim_buf_get_extmarks(buf, ns, 0, -1, { limit = 1 }) > 0 then
+    rendered_bufs[buf] = true
+    return true
+  end
+  return false
+end
+
 local function render(buf, target, entries)
   local items = {}
   if target and entries then
@@ -203,16 +249,20 @@ local function render(buf, target, entries)
       end
     end
   end
+  if #items == 0 and not has_rendered_marks(buf) then return end
+  rendered_bufs[buf] = #items > 0 or nil
   require("agent_chat.ui.review_comment").render(buf, items)
 end
 
 local function redraw(buf)
   if not api.nvim_buf_is_loaded(buf) then return end
+  if not has_rendered_marks(buf) and not uv.fs_stat(store_root()) then return end
   local target = buffer_target(buf)
   render(buf, target, target and load_entries(target.root))
 end
 
 local function refresh_workspace(root)
+  invalidate_entries(root)
   local entries = load_entries(root)
   for _, buf in ipairs(api.nvim_list_bufs()) do
     if api.nvim_buf_is_loaded(buf) then
@@ -226,10 +276,22 @@ end
 
 function M.setup()
   local group = api.nvim_create_augroup("AgentChatReviewComments", { clear = true })
-  api.nvim_create_autocmd({ "BufWinEnter", "BufFilePost", "DirChanged" }, {
+  api.nvim_create_autocmd({ "BufWinEnter", "BufFilePost" }, {
     group = group,
     desc = "Show saved AgentChat review comments in the displayed file",
     callback = function(ev) redraw(ev.buf) end,
+  })
+  api.nvim_create_autocmd("DirChanged", {
+    group = group,
+    desc = "Refresh AgentChat review comments after changing directory",
+    callback = function(ev)
+      git_root_cache = {}
+      redraw(ev.buf)
+    end,
+  })
+  api.nvim_create_autocmd("BufWipeout", {
+    group = group,
+    callback = function(ev) rendered_bufs[ev.buf] = nil end,
   })
   redraw(api.nvim_get_current_buf())
 end

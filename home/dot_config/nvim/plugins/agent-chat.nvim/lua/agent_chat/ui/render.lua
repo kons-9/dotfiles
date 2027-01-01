@@ -1,11 +1,28 @@
 local M = {}
 local markdown = require("agent_chat.ui.markdown")
 
+local function is_plain_ascii(text)
+  return not text:find("[%z\1-\31\127-\255]")
+end
+
+local function display_width(text)
+  if is_plain_ascii(text) then return #text end
+  return vim.fn.strdisplaywidth(text)
+end
+
 local function wrap(text, width)
   width = math.max(1, width)
   local rows = {}
   for _, line in ipairs(vim.split(text:gsub("\t", "    "), "\n", { plain = true })) do
-    if vim.fn.strdisplaywidth(line) <= width then
+    if is_plain_ascii(line) then
+      if #line <= width then
+        rows[#rows + 1] = line
+      else
+        for i = 1, #line, width do
+          rows[#rows + 1] = line:sub(i, i + width - 1)
+        end
+      end
+    elseif vim.fn.strdisplaywidth(line) <= width then
       rows[#rows + 1] = line
     else
       local part, size = {}, 0
@@ -50,16 +67,16 @@ local function rich_line()
   return { text = "", spans = {}, cells = 0 }
 end
 
-local function append(row, text, hl, url)
+local function append(row, text, hl, url, width_cells)
   local first = #row.text
   row.text = row.text .. text
-  row.cells = row.cells + vim.fn.strdisplaywidth(text)
+  row.cells = row.cells + (width_cells or display_width(text))
   if hl or url then row.spans[#row.spans + 1] = { start = first, finish = #row.text, hl = hl, url = url } end
 end
 
 local function append_line(row, part)
   local offset = #row.text
-  append(row, part.text)
+  append(row, part.text, nil, nil, part.cells)
   for _, span in ipairs(part.spans) do
     row.spans[#row.spans + 1] = { start = offset + span.start, finish = offset + span.finish, hl = span.hl, url = span.url }
   end
@@ -73,20 +90,40 @@ local function wrap_inline(chunks, width)
   end
   for _, chunk in ipairs(chunks) do
     local text = chunk.text:gsub("\t", "    ")
-    if row.cells + vim.fn.strdisplaywidth(text) <= width then
-      append(row, text, chunk.hl, chunk.url)
-    else
-      local part, cells = {}, 0
-      for _, char in ipairs(vim.fn.split(text, [[\zs]])) do
-        local size = vim.fn.strdisplaywidth(char)
-        if row.cells + cells > 0 and row.cells + cells + size > width then
-          if #part > 0 then append(row, table.concat(part), chunk.hl, chunk.url) end
-          flush()
-          part, cells = {}, 0
+    if is_plain_ascii(text) then
+      local len = #text
+      if row.cells + len <= width then
+        append(row, text, chunk.hl, chunk.url, len)
+      else
+        local pos = 1
+        while pos <= len do
+          local space = width - row.cells
+          if space <= 0 then
+            flush()
+            space = width
+          end
+          local take = math.min(space, len - pos + 1)
+          append(row, text:sub(pos, pos + take - 1), chunk.hl, chunk.url, take)
+          pos = pos + take
         end
-        part[#part + 1], cells = char, cells + size
       end
-      if #part > 0 then append(row, table.concat(part), chunk.hl, chunk.url) end
+    else
+      local text_width = vim.fn.strdisplaywidth(text)
+      if row.cells + text_width <= width then
+        append(row, text, chunk.hl, chunk.url, text_width)
+      else
+        local part, cells = {}, 0
+        for _, char in ipairs(vim.fn.split(text, [[\zs]])) do
+          local size = vim.fn.strdisplaywidth(char)
+          if row.cells + cells > 0 and row.cells + cells + size > width then
+            if #part > 0 then append(row, table.concat(part), chunk.hl, chunk.url, cells) end
+            flush()
+            part, cells = {}, 0
+          end
+          part[#part + 1], cells = char, cells + size
+        end
+        if #part > 0 then append(row, table.concat(part), chunk.hl, chunk.url, cells) end
+      end
     end
   end
   flush()

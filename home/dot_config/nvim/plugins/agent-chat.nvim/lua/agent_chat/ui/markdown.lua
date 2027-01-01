@@ -18,8 +18,23 @@ local function web_url(url)
   return url:match("^https?://[^%s%c]+$") and url or nil
 end
 
+local function has_inline_markup(text)
+  if text:find("[`*~%[<\\]") then return true end
+  local pos = 1
+  while true do
+    local first, last = text:find("_+", pos)
+    if not first then return false end
+    local prev = first > 1 and text:sub(first - 1, first - 1) or ""
+    local next_ch = last < #text and text:sub(last + 1, last + 1) or ""
+    -- Underscores strictly flanked by ASCII alphanumeric characters on both sides
+    -- (e.g. snake_case) cannot open or close CommonMark emphasis.
+    if not (prev:match("^[0-9A-Za-z]$") and next_ch:match("^[0-9A-Za-z]$")) then return true end
+    pos = last + 1
+  end
+end
+
 function M.inline(text)
-  if not text:find("[`*_~%[<\\]") then return { { text = text } } end
+  if not has_inline_markup(text) then return { { text = text } } end
   local tree = root(text, "markdown_inline")
   if not tree then return { { text = text } } end
   local chunks = {}

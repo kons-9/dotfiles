@@ -31,6 +31,18 @@ local function list_all_snapshots(mod, repos)
   return (ok and type(snaps) == "table") and snaps or {}
 end
 
+local function resolve_session_base(mod, repos, session_id, all_snaps)
+  if type(session_id) ~= "string" or session_id == "" then return nil, all_snaps end
+  if session_bases[session_id] then return session_bases[session_id], all_snaps end
+  if not all_snaps then all_snaps = list_all_snapshots(mod, repos) end
+  local own = review_session.filter_for_session(all_snaps, session_id)
+  if #own > 0 then
+    session_bases[session_id] = { id = own[1].id, ref = own[1].ref, label = own[1].label }
+    return session_bases[session_id], all_snaps
+  end
+  return nil, all_snaps
+end
+
 --- Resolve the active base snapshot for a specific AgentChat session.
 --- Falls back to the newest snapshot tagged with `session_id` in git refs,
 --- or nil when this session has no recorded snapshot yet.
@@ -43,12 +55,8 @@ function M.session_base(session_id, opts)
   local mod = load_ai_review()
   if not mod then return nil end
   local repos = (opts and opts.repos) or repos_for_cwd(opts and opts.cwd)
-  local own = review_session.filter_for_session(list_all_snapshots(mod, repos), session_id)
-  if #own > 0 then
-    session_bases[session_id] = { id = own[1].id, ref = own[1].ref, label = own[1].label }
-    return session_bases[session_id]
-  end
-  return nil
+  local base = resolve_session_base(mod, repos, session_id)
+  return base
 end
 
 --- Set the comparison base for a specific AgentChat session.
@@ -122,6 +130,13 @@ local function normalize_base(base)
   return { id = id, ref = ref, label = id }
 end
 
+local function change_key(change)
+  if type(change.repo_name) == "string" and change.repo_name ~= "" then
+    return change.repo_name .. "\n" .. (change.path or "")
+  end
+  return change.path
+end
+
 --- Check whether another session (or external snapshot) interfered after `base` was taken.
 ---@param session_id? string
 ---@param opts? { cwd?: string, repos?: table[], base?: string }
@@ -133,20 +148,43 @@ function M.detect_conflict(session_id, opts)
 
   local repos = opts.repos or repos_for_cwd(opts.cwd) or (mod.get_repos and mod.get_repos()) or {}
   local base = normalize_base(opts.base)
-    or M.session_base(session_id, { cwd = opts.cwd, repos = repos })
+  local all_snaps
+  if not base then
+    base, all_snaps = resolve_session_base(mod, repos, session_id)
+  end
   if not base then return { interfering = {}, conflicting_files = {}, all_changes = {} } end
 
-  local all_snaps = list_all_snapshots(mod, repos)
+  all_snaps = all_snaps or list_all_snapshots(mod, repos)
   local interfering = review_session.find_interfering(all_snaps, session_id, base.id)
   local all_changes = mod.get_changes({ repos = repos, base = base.ref })
-  if #interfering == 0 then
-    return { base = base, interfering = {}, conflicting_files = {}, all_changes = all_changes }
+  if #interfering == 0 or #all_changes == 0 then
+    return { base = base, interfering = interfering, conflicting_files = {}, all_changes = all_changes }
+  end
+
+  local remaining = {}
+  local remaining_count = 0
+  for _, change in ipairs(all_changes) do
+    local key = change_key(change)
+    if key and not remaining[key] then
+      remaining[key] = true
+      remaining_count = remaining_count + 1
+    end
   end
 
   local external_paths = {}
+  local seen_refs = {}
   for _, other in ipairs(interfering) do
-    for k, v in pairs(diff_paths_between(repos, base.ref, other.ref)) do
-      external_paths[k] = v
+    local ref_key = other.ref or other.id
+    if ref_key and not seen_refs[ref_key] then
+      seen_refs[ref_key] = true
+      for k, v in pairs(diff_paths_between(repos, base.ref, other.ref)) do
+        external_paths[k] = v
+        if remaining[k] then
+          remaining[k] = nil
+          remaining_count = remaining_count - 1
+        end
+      end
+      if remaining_count == 0 then break end
     end
   end
   local conflicting_files = review_session.intersect_changes(all_changes, external_paths)
@@ -201,7 +239,7 @@ function M.open_snapshots(session_id, opts)
   local repos = opts.repos or repos_for_cwd(opts.cwd)
   local all_snaps = list_all_snapshots(mod, repos)
   local own = review_session.filter_for_session(all_snaps, session_id)
-  local current = M.session_base(session_id, { cwd = opts.cwd, repos = repos })
+  local current = resolve_session_base(mod, repos, session_id, all_snaps)
   local choices = {}
   for _, snap in ipairs(own) do
     choices[#choices + 1] = {

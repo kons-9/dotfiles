@@ -14,7 +14,7 @@ return {
   {
     dir = dir,
     name = "agent-chat.nvim",
-    lazy = false,
+    event = "VeryLazy",
     cond = function()
       return vim.fn.isdirectory(dir) == 1
     end,

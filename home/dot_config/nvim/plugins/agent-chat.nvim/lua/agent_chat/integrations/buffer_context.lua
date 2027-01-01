@@ -69,26 +69,33 @@ function M.current_line()
   }
 end
 
+local windows = vim.fn.has("win32") == 1
+
+local function canonical(path)
+  local function resolve(candidate)
+    local real = vim.uv.fs_realpath(candidate)
+    if real then return real end
+    local parent = vim.fs.dirname(candidate)
+    if not parent or parent == candidate then return candidate end
+    return vim.fs.joinpath(resolve(parent), vim.fs.basename(candidate))
+  end
+  return vim.fs.normalize(resolve(path), { expand_env = false })
+end
+
+function M.canonical_root(cwd)
+  return canonical(cwd):gsub("/+$", "")
+end
+
 -- Path inclusion uses the session root and resolves existing symlinks before
 -- offering a buffer. No files are read from disk for these attachments.
-function M.buffer_path(buf, cwd)
+function M.buffer_path(buf, cwd, canonical_root)
   if not api.nvim_buf_is_loaded(buf) or vim.bo[buf].buftype ~= "" then return end
   local name = api.nvim_buf_get_name(buf)
   if name == "" then return end
-  local function canonical(path)
-    local function resolve(candidate)
-      local real = vim.uv.fs_realpath(candidate)
-      if real then return real end
-      local parent = vim.fs.dirname(candidate)
-      if not parent or parent == candidate then return candidate end
-      return vim.fs.joinpath(resolve(parent), vim.fs.basename(candidate))
-    end
-    return vim.fs.normalize(resolve(path), { expand_env = false })
-  end
-  local path, root = canonical(name), canonical(cwd):gsub("/+$", "")
+  local path = canonical(name)
+  local root = canonical_root or M.canonical_root(cwd)
   local prefix = root .. "/"
-  local win = vim.fn.has("win32") == 1
-  if (win and path:lower() or path):sub(1, #prefix) == (win and prefix:lower() or prefix) then
+  if (windows and path:lower() or path):sub(1, #prefix) == (windows and prefix:lower() or prefix) then
     return path:sub(#prefix + 1)
   end
 end

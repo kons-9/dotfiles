@@ -109,12 +109,16 @@ local function restore_draft(id, ticket)
   end
 end
 
+local function same_value(a, b)
+  return a == b or vim.deep_equal(a, b)
+end
+
 local function cached_turn(previous, message, width, expanded)
   if previous and previous.width == width and previous.text == message.text and previous.time == message.time
       and previous.agent == message.agent and previous.role == message.role and previous.streaming == message.streaming
-      and previous.expanded == expanded and vim.deep_equal(previous.tools, message.tools)
-      and vim.deep_equal(previous.toolOffsets, message.toolOffsets)
-      and vim.deep_equal(previous.attachmentOffsets, message.attachmentOffsets) then
+      and previous.expanded == expanded and same_value(previous.tools, message.tools)
+      and same_value(previous.toolOffsets, message.toolOffsets)
+      and same_value(previous.attachmentOffsets, message.attachmentOffsets) then
     return previous
   end
   return {
@@ -501,6 +505,7 @@ end
 local function mark_turn_seen(state, followed)
   local snapshot = state.snapshot
   if not snapshot or not snapshot.lastTurn or snapshot.busy or not valid(state) then return end
+  if seen_turns[snapshot.id] == snapshot.lastTurn.index then return end
   local win = api.nvim_get_current_win()
   if win ~= state.chat_win and win ~= state.input_win then return end
   local bottom = api.nvim_buf_line_count(state.chat)
