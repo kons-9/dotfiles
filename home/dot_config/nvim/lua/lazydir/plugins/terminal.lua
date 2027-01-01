@@ -1,18 +1,16 @@
 local spec = {
-	{
-		"akinsho/toggleterm.nvim",
-		keys = {
-			utils.keymap("n", "<leader><C-t>", "<cmd>ToggleTerm size=20<CR>", { desc = "Toggle terminal" }, true),
-			utils.keymap("t", "<C-t>", "<C-\\><C-n>:ToggleTermToggleAll<CR>", { desc = "Toggle all terminal" }, true),
-		},
-		cmd = { "ToggleTerm", "ToggleTermOpenAll", "ToggleTermCloseAll", "ToggleTermToggleAll" },
-		config = function()
-			-- utils.keymap("n", "<C-`>", ":ToggleTerm size=20<CR>", { desc = "Toggle terminal" })
-			-- utils.keymap("t", "<C-`>", "<C-\\><C-n>:ToggleTermToggleAll<CR>", { desc = "Toggle all terminal" })
-			-- utils.keymap('n', '<leader>t', '<cmd>ToggleTerm size=20<CR>', {desc = 'Toggle terminal'})
-			-- utils.keymap('t', '<C-@>', '<C-\\><C-n>:ToggleTermToggleAll<CR>', {desc = 'Toggle all terminal'})
-			require("toggleterm").setup({})
-		end,
-	},
+    {
+        dir = vim.fs.joinpath(vim.fn.stdpath("config"), "plugins", "term.nvim"),
+        name = "term.nvim",
+        cmd = { "TermToggle", "TermToggleAll", "TermFloat" },
+        keys = {
+            { "<leader><C-t>", "<cmd>TermToggle 20<CR>", mode = "n", silent = true, desc = "Toggle terminal" },
+            { "<C-t>", "<C-\\><C-n><cmd>TermToggleAll<CR>", mode = "t", silent = true, desc = "Toggle all terminal" },
+        },
+        opts = {
+            height = 20,
+        },
+    },
 }
+
 return spec
