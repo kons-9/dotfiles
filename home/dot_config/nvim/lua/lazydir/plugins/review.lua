@@ -21,11 +21,20 @@ return {
     {
         dir = local_dir("ai-review.nvim"),
         name = "ai-review.nvim",
-        lazy = false,
         cond = function()
             return dir_exists("ai-review.nvim")
         end,
         dependencies = { "workspace.nvim", "folke/snacks.nvim" },
+        cmd = {
+            "AiReview",
+            "AiReviewSnapshot",
+            "AiReviewSnapshots",
+            "AiReviewBaseHead",
+            "AiReviewUndoFile",
+            "AiReviewUndoAll",
+            "AiReviewToggleReviewed",
+        },
+        event = "User WorkspaceChanged",
         opts = {
             picker_keys = {
                 input = {

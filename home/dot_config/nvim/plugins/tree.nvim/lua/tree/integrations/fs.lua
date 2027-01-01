@@ -167,10 +167,104 @@ local function copy_single_file(src, dst)
   return true, nil
 end
 
+-- Cache whether git is executable so we don't probe PATH on every directory.
+local git_available = nil
+local function has_git()
+  if git_available == nil then
+    git_available = vim.fn.executable("git") == 1
+  end
+  return git_available
+end
+
+---Find the enclosing Git repository root for `dir` (nil if outside a repo).
+---@param dir string
+---@return string|nil
+local function find_git_root(dir)
+  local root = vim.fs.root(dir, ".git")
+  return root and M.normalize_path(root) or nil
+end
+
+local function group_paths_by_repo(paths)
+  local by_repo = {}
+  local repo_order = {}
+  local root_cache = {}
+  for i = 1, #paths do
+    local p = M.normalize_path(paths[i])
+    local dir = M.dirname(p)
+    local dkey = M.path_key(dir)
+    local repo = root_cache[dkey]
+    if repo == nil then
+      repo = find_git_root(dir) or false
+      root_cache[dkey] = repo
+    end
+    if repo then
+      local rkey = M.path_key(repo)
+      local bucket = by_repo[rkey]
+      if not bucket then
+        bucket = { root = repo, rels = {}, rel_to_key = {} }
+        by_repo[rkey] = bucket
+        repo_order[#repo_order + 1] = rkey
+      end
+      local prefix = repo:sub(-1) == "/" and repo or (repo .. "/")
+      if M.path_key(p:sub(1, #prefix)) == M.path_key(prefix) then
+        local rel = p:sub(#prefix + 1)
+        if rel ~= "" then
+          bucket.rels[#bucket.rels + 1] = rel
+          bucket.rel_to_key[rel] = M.path_key(p)
+        end
+      end
+    end
+  end
+  return by_repo, repo_order
+end
+
+local function collect_ignored_from_result(bucket, result, ignored_keys)
+  if result and result.code == 0 and result.stdout then
+    for rel in result.stdout:gmatch("[^%z]+") do
+      local norm_rel = rel:gsub("\\", "/"):gsub("/+$", "")
+      local key = bucket.rel_to_key[norm_rel] or M.path_key(M.join_path(bucket.root, norm_rel))
+      ignored_keys[key] = true
+    end
+  end
+end
+
+---Batch-check which paths across a repository are Git-ignored using a single
+---`git check-ignore -z --stdin` invocation per repo root instead of once per
+---expanded directory (spawning git per directory costs ~300ms each on Windows).
+---@param paths string[]
+---@return table<string, boolean> ignored_keys
+function M.check_git_ignored_batch(paths)
+  local ignored_keys = {}
+  if not paths or #paths == 0 or not has_git() then
+    return ignored_keys
+  end
+
+  local by_repo, repo_order = group_paths_by_repo(paths)
+  for _, rkey in ipairs(repo_order) do
+    local bucket = by_repo[rkey]
+    if #bucket.rels > 0 then
+      local ok, result = pcall(function()
+        return vim.system({ "git", "check-ignore", "-z", "--stdin" }, {
+          cwd = bucket.root,
+          stdin = table.concat(bucket.rels, "\0") .. "\0",
+        }):wait()
+      end)
+      if ok then
+        collect_ignored_from_result(bucket, result, ignored_keys)
+      end
+    end
+  end
+
+  return ignored_keys
+end
+
 -- Let Git handle inherited rules, negations, and tracked files. Use one
 -- NUL-delimited query per directory, including empty directories as candidates.
 local function filter_git_ignored(dir, entries)
-  if #entries == 0 or vim.fn.executable("git") ~= 1 then
+  if #entries == 0 or not has_git() then
+    return entries
+  end
+  if not find_git_root(dir) then
     return entries
   end
 
@@ -198,11 +292,12 @@ local function filter_git_ignored(dir, entries)
 end
 
 ---@param dir string
----@param opts? { show_hidden?: boolean }
+---@param opts? { show_hidden?: boolean, skip_git_ignore?: boolean }
 ---@return { name: string, path: string, is_dir: boolean }[], string|nil
 function M.list_dir(dir, opts)
   opts = opts or {}
   local show_hidden = not not opts.show_hidden
+  local skip_git_ignore = not not opts.skip_git_ignore
   local norm_dir = M.normalize_path(dir)
 
   local handle, err = uv.fs_scandir(norm_dir)
@@ -231,7 +326,7 @@ function M.list_dir(dir, opts)
     end
   end
 
-  if not show_hidden then
+  if not show_hidden and not skip_git_ignore then
     entries = filter_git_ignored(norm_dir, entries)
   end
 

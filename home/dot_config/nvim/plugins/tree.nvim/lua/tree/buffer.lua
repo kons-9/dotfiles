@@ -186,10 +186,77 @@ local function render_buffer(state, focus_path)
     return
   end
 
+  if state.show_hidden then
+    -- Showing hidden files needs no git ignore check; render immediately.
+    state.git_ignored = nil
+  end
+
+  -- Pre-scan all expanded directories using pure libuv fs_scandir.
+  local dir_entries = {}
+  local candidate_paths = {}
+  local multi_root = #state.roots > 1
+  local function prescan(dir_path)
+    local dkey = fs.path_key(dir_path)
+    if dir_entries[dkey] then
+      return
+    end
+    local entries = fs.list_dir(dir_path, {
+      show_hidden = state.show_hidden,
+      skip_git_ignore = true,
+    })
+    dir_entries[dkey] = entries
+    for i = 1, #entries do
+      local entry = entries[i]
+      if not state.show_hidden then
+        candidate_paths[#candidate_paths + 1] = entry.path
+      end
+      if entry.is_dir and state.expanded_set[fs.path_key(entry.path)] then
+        prescan(entry.path)
+      end
+    end
+  end
+
+  for _, root in ipairs(state.roots) do
+    local root_expanded = (not multi_root) or state.expanded_set[fs.path_key(root.path)]
+    if root_expanded then
+      prescan(root.path)
+    end
+  end
+
+  if not state.show_hidden and #candidate_paths > 0 then
+    -- Reuse cached git ignore decisions for paths already checked in this
+    -- session; only query git for newly discovered paths (or after refresh).
+    local cache = state.git_ignore_cache or {}
+    state.git_ignore_cache = cache
+    local uncached = {}
+    for i = 1, #candidate_paths do
+      local p = candidate_paths[i]
+      if cache[fs.path_key(p)] == nil then
+        uncached[#uncached + 1] = p
+      end
+    end
+    if #uncached > 0 then
+      local ignored_keys = fs.check_git_ignored_batch(uncached)
+      for i = 1, #uncached do
+        local k = fs.path_key(uncached[i])
+        cache[k] = ignored_keys[k] == true
+      end
+    end
+
+    for dkey, entries in pairs(dir_entries) do
+      local kept = {}
+      for i = 1, #entries do
+        if not cache[fs.path_key(entries[i].path)] then
+          kept[#kept + 1] = entries[i]
+        end
+      end
+      dir_entries[dkey] = kept
+    end
+  end
+
   local registry = Registry.new({ is_windows = fs.is_windows() })
   local fs_list = function(dir)
-    local entries = fs.list_dir(dir, { show_hidden = state.show_hidden })
-    return entries
+    return dir_entries[fs.path_key(dir)] or {}
   end
 
   local result = renderer.render(state.roots, state.expanded_set, registry, fs_list)
@@ -363,6 +430,7 @@ local function write_buffer(state, config)
     end
   end
 
+  state.git_ignore_cache = nil
   render_buffer(state)
 end
 
@@ -679,6 +747,7 @@ end
 function M.refresh()
   local state = states[vim.api.nvim_get_current_buf()]
   if state then
+    state.git_ignore_cache = nil
     render_buffer(state)
   end
 end
