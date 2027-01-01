@@ -38,13 +38,14 @@ mise install
 Windows で常駐を今すぐ開始する場合は `& "$HOME/.config/desktop/start-windows.ps1"` を実行します。
 Kanata の開始・終了時刻と終了コードは `%LOCALAPPDATA%\dotfiles-desktop\Kanata.lifecycle.log` に記録されます。監視経由で起動した Kanata の終了コード `42` は緊急終了（左 Ctrl+Space+Esc）です。起動ごとの標準出力・標準エラーも同じディレクトリに保存します。終了後の自動再起動は行いません。
 
-## Neovim / CodeCompanion
+## Neovim / AgentChat
 
-範囲をチャットに添えるには、`v` / `V` で選んで `ga` を押します。最後のチャット（なければ新規）に `#{selection}` だけを入力し、コードは `Ctrl+s` で送信するときに添えます。送信前に選び直した場合は最新の範囲が使われます。
+通常のチャット UI はローカルプラグイン [AgentChat](home/dot_config/nvim/plugins/agent-chat.nvim/README.md) にあります。キーバインドは [Neovim 側の設定](home/dot_config/nvim/lua/keymapping/agent_chat.lua) で管理します。
 
-`Space c a` で Telescope のアクション一覧を開き、`Enter` で選択します。以下のアクションは下書きとして開くので、内容を確認してから `Ctrl+s` で送信してください。
+## Neovim / CodeCompanion（旧構成）
 
-- **Explain Selection**: `v` / `V` でコードを選んでから一覧を開くと表示されます。選択したコードを添えて Pi に説明を依頼します。
+旧構成の CodeCompanion はキーバインドを持たず、Ex コマンドから明示的に起動します。チャットは `:CodeCompanionChat`（範囲選択して実行すると選択範囲を添えられます）で開き、アクション一覧は `:CodeCompanionActions` で開いて `Enter` で選択します。以下のアクションは下書きとして開くので、内容を確認してから `Ctrl+s` で送信してください。
+
 - **PR Review**: 一覧、またはチャットの `/pr-review` から選べます。`gh` と GitHub 認証が必要です。別の PR を見る場合は、送信前に PR 番号か URL を追記してください。結果はチャットに返し、GitHub には投稿しないように指示します。
 - **Web Search**: 検索語を追記して送信します。このアクションだけ Copilot HTTP（GitHub Copilot の認証が必要）と組み込みの DuckDuckGo 検索を使います。検索語は外部サービスに送られるため、機密情報は入力しないでください。
 - **Delegate Read-only Task (Copilot CLI)**: Copilot CLI の ACP チャットを開いて、サブエージェントに調査を依頼します。Copilot CLI のインストールと認証が必要です。この操作で Pi にサブエージェントが追加されるわけではありません。既定のチャットは引き続き Pi です。

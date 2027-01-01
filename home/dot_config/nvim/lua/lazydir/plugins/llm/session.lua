@@ -27,13 +27,29 @@ local function truncate_title(title)
   return title
 end
 
+-- CodeCompanion が初回メッセージ先頭に自動付与する `Sharing `...`:\n\n---\n...\n---` を取り除く
+local function strip_shared_prefix(text)
+  if type(text) ~= "string" then
+    return text
+  end
+  local s = text
+  while true do
+    local rest = s:match("^%s*Sharing `[^`]+`:[ \t]*\r?\n+%-%-%-[ \t]*\r?\n.-%-%-%-[ \t]*\r?\n?(.*)$")
+    if not rest then
+      break
+    end
+    s = rest
+  end
+  return s
+end
+
 local function extract_text(content)
   if type(content) == "string" then
-    return content
+    return strip_shared_prefix(content)
   elseif type(content) == "table" then
     for _, part in ipairs(content) do
       if type(part) == "table" and part.type == "text" and type(part.text) == "string" then
-        return part.text
+        return strip_shared_prefix(part.text)
       end
     end
   end
@@ -59,7 +75,7 @@ local function parse_pi_session(path, cwd)
     f:close()
     return nil
   end
-  if require("utils").normalize_path(header.cwd) ~= cwd then
+  if require("os_wrapper").path.key(header.cwd) ~= cwd then
     f:close()
     return nil
   end
@@ -83,6 +99,10 @@ local function parse_pi_session(path, cwd)
   end
   f:close()
 
+  if custom_title and custom_title:match("^%s*Sharing `[^`]+`:") then
+    custom_title = nil
+  end
+
   return {
     id = header.id,
     short_id = header.id:sub(1, 8),
@@ -92,7 +112,7 @@ local function parse_pi_session(path, cwd)
 end
 
 local function list_sessions()
-  local cwd = require("utils").normalize_path(vim.fn.getcwd())
+  local cwd = require("os_wrapper").path.key(vim.fn.getcwd())
   local results = {}
 
   local root = sessions_root()
@@ -141,7 +161,7 @@ local function render_buffer(bufnr)
   state.entries = entries
 
   local lines = {
-    string.format("# Sessions (%s)  [<CR>:開く  r:更新  q:閉じる]", vim.fn.getcwd()),
+    string.format("# Sessions (%s)  [<CR>:開く  r:更新  Esc/q:閉じる]", vim.fn.getcwd()),
     "",
   }
 
@@ -326,78 +346,6 @@ local function open_entry(entry)
   end, (chat.adapter.defaults.timeout or 20000) * 2)
 end
 
--- AutoSession restores editor windows, not the ACP session behind a chat buffer.
-function M.save_visible_chat()
-  local cc = package.loaded.codecompanion
-  if not cc then
-    return nil
-  end
-
-  local current = vim.api.nvim_get_current_win()
-  local first
-  for _, win in ipairs(vim.api.nvim_tabpage_list_wins(0)) do
-    local bufnr = vim.api.nvim_win_get_buf(win)
-    if vim.bo[bufnr].filetype == "codecompanion" then
-      local chat = cc.buf_get_chat(bufnr)
-      local id = chat and chat.adapter and chat.adapter.name == "pi" and chat.acp_connection
-        and chat.acp_connection.session_id
-      if type(id) == "string" and id ~= "" then
-        local input = chat.ui and chat.ui.input
-        local entry = {
-          id = id,
-          title = ((_G.codecompanion_chat_metadata or {})[bufnr] or {}).title or "Pi",
-          chat_name = vim.api.nvim_buf_get_name(bufnr),
-          input_name = input and input.bufnr and vim.api.nvim_buf_is_valid(input.bufnr)
-              and vim.api.nvim_buf_get_name(input.bufnr) or nil,
-        }
-        if win == current or (input and input.winnr == current) then
-          return vim.json.encode(entry)
-        end
-        first = first or entry
-      end
-    end
-  end
-  return first and vim.json.encode(first) or nil
-end
-
-local function remove_empty_placeholder(name)
-  if type(name) ~= "string" or name == "" or vim.uv.fs_stat(name) then
-    return
-  end
-  for _, buf in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_get_name(buf) == name and not vim.bo[buf].modified then
-      local cc = package.loaded.codecompanion
-      if cc and cc.buf_get_chat(buf) then
-        return
-      end
-      local lines = vim.api.nvim_buf_get_lines(buf, 0, 2, false)
-      if #lines == 0 or (#lines == 1 and lines[1] == "") then
-        for _, win in ipairs(vim.fn.win_findbuf(buf)) do
-          pcall(vim.api.nvim_win_close, win, false)
-        end
-        if vim.api.nvim_buf_is_valid(buf) then
-          pcall(vim.api.nvim_buf_delete, buf, {})
-        end
-      end
-      return
-    end
-  end
-end
-
-function M.restore_visible_chat(data)
-  local ok, entry = pcall(vim.json.decode, data)
-  if not ok or type(entry) ~= "table" or type(entry.id) ~= "string" or entry.id == "" then
-    return
-  end
-  vim.schedule(function()
-    if not find_open_chat(entry.id) then
-      remove_empty_placeholder(entry.input_name)
-      remove_empty_placeholder(entry.chat_name)
-    end
-    open_entry({ id = entry.id, title = type(entry.title) == "string" and entry.title or "Pi" })
-  end)
-end
-
 function M.open()
   if state.bufnr and vim.api.nvim_buf_is_valid(state.bufnr) then
     for _, win in ipairs(vim.api.nvim_list_wins()) do
@@ -427,9 +375,9 @@ function M.open()
       end
     end, { buffer = bufnr, silent = true, desc = "Open / Restore Session" })
 
-    vim.keymap.set("n", "q", function()
-      vim.api.nvim_win_close(0, false)
-    end, { buffer = bufnr, silent = true, desc = "Close Sessions" })
+    local close_opts = { buffer = bufnr, silent = true, nowait = true, desc = "Close Sessions" }
+    vim.keymap.set("n", "q", close_manager, close_opts)
+    vim.keymap.set("n", "<Esc>", close_manager, close_opts)
 
     vim.keymap.set("n", "r", function()
       render_buffer(bufnr)

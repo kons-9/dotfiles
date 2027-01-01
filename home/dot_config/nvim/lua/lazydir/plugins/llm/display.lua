@@ -340,12 +340,111 @@ local function patch_input_height()
   end
 end
 
+-- ターン見出し（## Me / ## CodeCompanion）をまたぐ未閉じコードフェンスを閉じ、
+-- ハイライト崩れがそのターン内に収まるようにする。
+local function close_unclosed_fences(bufnr)
+  local lines = vim.api.nvim_buf_get_lines(bufnr, 0, -1, false)
+  local out = {}
+  local changed = false
+  local fence_char, fence_len = nil, nil
+
+  local function is_turn_heading(line)
+    return line == "## Me" or line:match("^## CodeCompanion%f[%s%(]") ~= nil
+  end
+
+  for _, line in ipairs(lines) do
+    if fence_char and is_turn_heading(line) then
+      out[#out + 1] = string.rep(fence_char, fence_len)
+      out[#out + 1] = ""
+      fence_char, fence_len = nil, nil
+      changed = true
+    end
+
+    if not fence_char then
+      local ticks = line:match("^%s*(`%`%`+)")
+      local tildes = not ticks and line:match("^%s*(~~~+)")
+      if ticks then
+        fence_char, fence_len = "`", #ticks
+      elseif tildes then
+        fence_char, fence_len = "~", #tildes
+      end
+      out[#out + 1] = line
+    else
+      local close = fence_char == "`" and line:match("^%s*(`%`%`+)%s*$") or line:match("^%s*(~~~+)%s*$")
+      if close and #close >= fence_len then
+        fence_char, fence_len = nil, nil
+      end
+      out[#out + 1] = line
+    end
+  end
+
+  if fence_char then
+    out[#out + 1] = string.rep(fence_char, fence_len)
+    changed = true
+  end
+
+  if changed then
+    local was_mod = vim.bo[bufnr].modifiable
+    vim.bo[bufnr].modifiable = true
+    vim.api.nvim_buf_set_lines(bufnr, 0, -1, false, out)
+    vim.bo[bufnr].modifiable = was_mod
+  end
+end
+
+-- ストリーミング追記でズレた Treesitter ハイライトと render-markdown を再パースして修復する
+local function refresh_chat_highlight(bufnr)
+  bufnr = bufnr or vim.api.nvim_get_current_buf()
+  if not bufnr or not vim.api.nvim_buf_is_valid(bufnr) then
+    return
+  end
+  if vim.bo[bufnr].filetype ~= "codecompanion" then
+    return
+  end
+  close_unclosed_fences(bufnr)
+  pcall(vim.treesitter.stop, bufnr)
+  pcall(vim.treesitter.start, bufnr, "markdown")
+  local ok_parser, parser = pcall(vim.treesitter.get_parser, bufnr, "markdown")
+  if ok_parser and parser then
+    pcall(function()
+      parser:parse(true)
+    end)
+  end
+  local ok_rm, rm = pcall(require, "render-markdown")
+  if ok_rm and type(rm.render) == "function" then
+    pcall(rm.render, { buf = bufnr })
+  end
+end
+
 -- ACP 接続イベント・送信イベントを監視し、使用量・コストと subagent モデル表示を更新する
 function M.setup()
   patch_token_display()
   patch_subagent_tool_display()
   patch_input_height()
   local group = vim.api.nvim_create_augroup("PiChatDisplay", { clear = true })
+
+  -- 応答完了・セッション復元後に Treesitter ハイライトを再パースして色崩れを防ぐ
+  vim.api.nvim_create_autocmd("User", {
+    group = group,
+    pattern = { "CodeCompanionChatDone", "ACPChatRestored" },
+    callback = function(ev)
+      local bufnr = ev.data and ev.data.bufnr
+      vim.schedule(function()
+        if bufnr and vim.api.nvim_buf_is_valid(bufnr) then
+          refresh_chat_highlight(bufnr)
+        else
+          for _, buf in ipairs(vim.api.nvim_list_bufs()) do
+            if vim.api.nvim_buf_is_valid(buf) and vim.bo[buf].filetype == "codecompanion" then
+              refresh_chat_highlight(buf)
+            end
+          end
+        end
+      end)
+    end,
+  })
+
+  vim.api.nvim_create_user_command("CodeCompanionRefreshHighlight", function()
+    refresh_chat_highlight(vim.api.nvim_get_current_buf())
+  end, { desc = "Re-parse Treesitter highlight in CodeCompanion chat" })
 
   -- botright split（ToggleTerm 等）の開閉や端末リサイズで winfixheight でも崩れる入力欄の高さを戻す
   local restoring_input_height = false
@@ -385,6 +484,24 @@ function M.setup()
     group = group,
     callback = function()
       restore_input_height(vim.api.nvim_tabpage_list_wins(0))
+    end,
+  })
+
+  -- セッション一覧などの split を閉じた直後は、空いた高さが入力欄に割り当てられることがある。
+  -- WinClosed はレイアウトの再計算前に発火するため、閉じ終わってから高さを戻す。
+  vim.api.nvim_create_autocmd("WinClosed", {
+    group = group,
+    callback = function(ev)
+      local win = tonumber(ev.match)
+      if not win or vim.api.nvim_win_get_config(win).relative ~= "" then
+        return
+      end
+      local tab = vim.api.nvim_win_get_tabpage(win)
+      vim.schedule(function()
+        if vim.api.nvim_tabpage_is_valid(tab) then
+          restore_input_height(vim.api.nvim_tabpage_list_wins(tab))
+        end
+      end)
     end,
   })
 

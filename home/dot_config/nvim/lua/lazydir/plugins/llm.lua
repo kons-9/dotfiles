@@ -53,6 +53,9 @@ local spec = {
     },
     {
         "olimorris/codecompanion.nvim",
+        lazy = true,
+        -- Legacy workflows are opt-in via Ex commands, not implicit Lua loads.
+        module = false,
         dependencies = {
             "nvim-lua/plenary.nvim",
             "nvim-treesitter/nvim-treesitter",
@@ -63,61 +66,15 @@ local spec = {
             "CodeCompanionActions",
             "CodeCompanionCmd",
             "CodeCompanionCodeReview",
-        },
-        keys = {
-            {
-                "ga",
-                function()
-                    local config = require("codecompanion.config")
-                    if not config.can_send_code() then
-                        vim.notify("CodeCompanion: コードの共有が無効です", vim.log.levels.WARN)
-                        return
-                    end
-                    local context = require("codecompanion.utils.context").get(vim.api.nvim_get_current_buf())
-                    if not context.is_visual or not context.lines or #context.lines == 0 then
-                        return
-                    end
-                    local cc = require("codecompanion")
-                    local chat = cc.last_chat() or cc.chat({ stop_context_insertion = true })
-                    if not chat then
-                        return
-                    end
-                    chat.buffer_context = context
-                    chat.ui:open()
-
-                    local reference = require("codecompanion.triggers").mappings.editor_context .. "{selection}"
-                    local input = chat.ui.input
-                    if not input or not input:get_prompt():find(reference, 1, true) then
-                        chat.prompt:add({ content = reference .. " " })
-                    end
-                    if input and input:is_visible() then
-                        input:focus()
-                    end
-                end,
-                mode = "x",
-                desc = "Reference Selection in CodeCompanion Chat",
-            },
-            { "<leader>cc", "<cmd>CodeCompanionChat Toggle<CR>", mode = { "n", "v" }, desc = "CodeCompanion Chat" },
-            { "<leader>cn", "<cmd>CodeCompanionChat<CR>",        mode = { "n", "v" }, desc = "CodeCompanion New Chat" },
-            {
-                "<leader>cs",
-                function()
-                    require("lazydir.plugins.llm.session").open()
-                end,
-                mode = "n",
-                desc = "Pi Sessions",
-            },
-            { "<leader>ca",  "<cmd>CodeCompanionActions<CR>",            mode = { "n", "v" }, desc = "CodeCompanion Actions" },
-            { "<leader>ci",  "<cmd>CodeCompanion<CR>",                   mode = { "n", "v" }, desc = "CodeCompanion Inline" },
-            { "<leader>cR",  "<cmd>CodeCompanionCodeReview<CR>",         mode = "n",          desc = "CodeCompanion Review" },
-            { "<leader>cm",  "<cmd>CodeCompanionCodeReview Comment<CR>", mode = { "n", "v" }, desc = "CodeCompanion Review Comment" },
+            "CodeCompanionPiSessions",
         },
         config = function(_, opts)
             require("lazydir.plugins.llm.display").setup()
 
-            local notify = require("notify").show
+            local notify = require("wezterm_notify").show
+            local group = vim.api.nvim_create_augroup("CodeCompanionNotify", { clear = true })
             vim.api.nvim_create_autocmd("User", {
-                group = vim.api.nvim_create_augroup("CodeCompanionNotify", { clear = true }),
+                group = group,
                 pattern = "CodeCompanionChatCreated",
                 callback = function(ev)
                     local chat = require("codecompanion").buf_get_chat(ev.data.bufnr)
@@ -131,8 +88,16 @@ local spec = {
                 end,
             })
 
+            vim.api.nvim_create_autocmd("User", {
+                group = group,
+                pattern = "CodeCompanionChatDone",
+                callback = function() vim.cmd("silent! checktime") end,
+            })
             require("codecompanion").setup(opts)
             require("lazydir.plugins.llm.patch").setup()
+            vim.api.nvim_create_user_command("CodeCompanionPiSessions", function()
+                require("lazydir.plugins.llm.session").open()
+            end, { desc = "Legacy CodeCompanion Pi session list" })
         end,
         opts = {
             opts = {
@@ -236,7 +201,7 @@ local spec = {
                         -- チャット／入力欄で ACP 設定をローカルに開く（Pi へ送信しない）
                         ["acp_session_options"] = {
                             keymaps = {
-                                modes = { n = { "gO", "<leader>co" } },
+                                modes = { n = { "gO" } },
                             },
                         },
                     },
