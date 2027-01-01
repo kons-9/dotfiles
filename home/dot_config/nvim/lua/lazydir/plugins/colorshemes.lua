@@ -11,6 +11,10 @@ local spec = {
     },
     { "rebelot/kanagawa.nvim" },
     { "folke/tokyonight.nvim" },
+    { "w0ng/vim-hybrid" },
+    { "cocopon/iceberg.vim" },
+    { "tomasr/molokai" },
+    { "altercation/vim-colors-solarized" },
     { "scottmckendry/cyberdream.nvim", opts = { transparent = false } },
 }
 return spec

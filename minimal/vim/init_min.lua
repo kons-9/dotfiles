@@ -1,5 +1,8 @@
 vim.g.mapleader = ' '
 
+-- Make the bundled colorscheme available when started with -u init_min.lua.
+vim.opt.runtimepath:prepend(vim.fn.expand('<sfile>:p:h'))
+
 -- Files and windows
 vim.opt.fileencoding = 'utf-8'
 vim.opt.fileencodings = 'ucs-boms,utf-8,euc-jp,cp932'

@@ -3,6 +3,9 @@ syntax on
 filetype plugin on
 set nocompatible
 
+" Make the bundled colorscheme available when started with -u vimrc.min.
+let &runtimepath = escape(expand('<sfile>:p:h'), ',') . ',' . &runtimepath
+
 set encoding=utf-8
 set fileencoding=utf-8
 set fileencodings=ucs-bom,utf-8,euc-jp,shift-jis,cp932
