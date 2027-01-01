@@ -13,18 +13,6 @@ pcall(function()
     vim.opt.rtp:prepend(lazypath)
 end)
 
-require('lazydir.plugin_usage').setup()
-
-require('lazy').setup({
-    { import = "lazydir.ftplugins"},
-    { import = "lazydir.plugins" },
-}, {
-    change_detection = {
-        enabled = false,
-        notify = false,
-    },
-})
-
 -- disable default plugins
 vim.g.loaded_gzip              = 1
 vim.g.loaded_tar               = 1
@@ -44,3 +32,27 @@ vim.g.loaded_netrw             = 1
 vim.g.loaded_netrwPlugin       = 1
 vim.g.loaded_netrwSettings     = 1
 vim.g.loaded_netrwFileHandlers = 1
+
+require('lazydir.plugin_usage').setup()
+
+require('lazy').setup({
+    { import = "lazydir.ftplugins"},
+    { import = "lazydir.plugins" },
+}, {
+    change_detection = {
+        enabled = false,
+        notify = false,
+    },
+    performance = {
+        rtp = {
+            disabled_plugins = {
+                "gzip",
+                "tarPlugin",
+                "zipPlugin",
+                "netrwPlugin",
+                "tohtml",
+                "tutor",
+            },
+        },
+    },
+})

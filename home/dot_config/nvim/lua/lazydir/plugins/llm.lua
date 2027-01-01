@@ -1,9 +1,13 @@
 local spec = {
     {
         "nvim-treesitter/nvim-treesitter",
+        event = { "BufReadPost", "BufNewFile" },
+        cmd = { "TSUpdate", "TSInstall" },
         build = ":TSUpdate",
         config = function()
-            require("nvim-treesitter").install({ "yaml" })
+            if not pcall(vim.treesitter.language.inspect, "yaml") then
+                require("nvim-treesitter").install({ "yaml" })
+            end
         end,
     },
     {
@@ -99,118 +103,121 @@ local spec = {
                 require("lazydir.plugins.llm.session").open()
             end, { desc = "Legacy CodeCompanion Pi session list" })
         end,
-        opts = {
-            opts = {
-                language = "Japanese",
-            },
-            display = {
-                action_palette = { provider = "telescope", opts = {} },
-                chat = {
-                    token_count = require("lazydir.plugins.llm.display").format,
-                    title = {
-                        position = "winbar",
-                        text = {
-                            -- 右上の winbar に model/effort と累計トークン・コストを表示する
-                            winbar = require("lazydir.plugins.llm.display").format_winbar,
+        opts = function()
+            local display = require("lazydir.plugins.llm.display")
+            return {
+                opts = {
+                    language = "Japanese",
+                },
+                display = {
+                    action_palette = { provider = "telescope", opts = {} },
+                    chat = {
+                        token_count = display.format,
+                        title = {
+                            position = "winbar",
+                            text = {
+                                -- 右上の winbar に model/effort と累計トークン・コストを表示する
+                                winbar = display.format_winbar,
+                            },
                         },
+                        input = {
+                            layout = "split",
+                            height = 8,
+                        },
+                        window = {
+                            layout = "vertical",
+                            width = 0.45,
+                            opts = {
+                                wrap = true,
+                                linebreak = true,
+                                breakindent = true,
+                                number = false,
+                                relativenumber = false,
+                                signcolumn = "no",
+                                conceallevel = 0, -- 修正版の stable が出るまでの回避策
+                            },
+                        },
+                        show_header_separator = false,
+                        show_reasoning = true,
+                        fold_reasoning = true,
                     },
-                    input = {
-                        layout = "split",
-                        height = 8,
-                    },
-                    window = {
-                        layout = "vertical",
-                        width = 0.45,
+                },
+                adapters = {
+                    http = {
                         opts = {
-                            wrap = true,
-                            linebreak = true,
-                            breakindent = true,
-                            number = false,
-                            relativenumber = false,
-                            signcolumn = "no",
-                            conceallevel = 0, -- 修正版の stable が出るまでの回避策
+                            show_presets = false,
                         },
                     },
-                    show_header_separator = false,
-                    show_reasoning = true,
-                    fold_reasoning = true,
-                },
-            },
-            adapters = {
-                http = {
-                    opts = {
-                        show_presets = false,
+                    acp = {
+                        opts = {
+                            show_presets = false,
+                        },
+                        copilot_acp = function()
+                            return require("codecompanion.adapters").extend("copilot_acp")
+                        end,
+                        pi = function()
+                            local helpers = require("codecompanion.adapters.acp.helpers")
+                            return {
+                                name = "pi",
+                                formatted_name = "Pi",
+                                type = "acp",
+                                roles = {
+                                    llm = "assistant",
+                                    user = "user",
+                                },
+                                commands = {
+                                    default = { "pi-acp" },
+                                },
+                                defaults = {
+                                    mcpServers = {},
+                                    timeout = 20000,
+                                },
+                                parameters = {
+                                    protocolVersion = 1,
+                                    clientCapabilities = {
+                                        fs = { readTextFile = true, writeTextFile = true },
+                                    },
+                                    clientInfo = {
+                                        name = "CodeCompanion.nvim",
+                                        version = "1.0.0",
+                                    },
+                                },
+                                handlers = {
+                                    lifecycle = {
+                                        setup = function()
+                                            return true
+                                        end,
+                                        auth = function()
+                                            return true
+                                        end,
+                                    },
+                                    request = {
+                                        build_messages = helpers.build_messages,
+                                    },
+                                },
+                            }
+                        end,
                     },
                 },
-                acp = {
-                    opts = {
-                        show_presets = false,
-                    },
-                    copilot_acp = function()
-                        return require("codecompanion.adapters").extend("copilot_acp")
-                    end,
-                    pi = function()
-                        local helpers = require("codecompanion.adapters.acp.helpers")
-                        return {
-                            name = "pi",
-                            formatted_name = "Pi",
-                            type = "acp",
-                            roles = {
-                                llm = "assistant",
-                                user = "user",
-                            },
-                            commands = {
-                                default = { "pi-acp" },
-                            },
-                            defaults = {
-                                mcpServers = {},
-                                timeout = 20000,
-                            },
-                            parameters = {
-                                protocolVersion = 1,
-                                clientCapabilities = {
-                                    fs = { readTextFile = true, writeTextFile = true },
+                prompt_library = require("lazydir.plugins.llm.prompts"),
+                interactions = {
+                    chat = {
+                        adapter = "pi",
+                        slash_commands = {
+                            -- チャット／入力欄で ACP 設定をローカルに開く（Pi へ送信しない）
+                            ["acp_session_options"] = {
+                                keymaps = {
+                                    modes = { n = { "gO" } },
                                 },
-                                clientInfo = {
-                                    name = "CodeCompanion.nvim",
-                                    version = "1.0.0",
-                                },
-                            },
-                            handlers = {
-                                lifecycle = {
-                                    setup = function()
-                                        return true
-                                    end,
-                                    auth = function()
-                                        return true
-                                    end,
-                                },
-                                request = {
-                                    build_messages = helpers.build_messages,
-                                },
-                            },
-                        }
-                    end,
-                },
-            },
-            prompt_library = require("lazydir.plugins.llm.prompts"),
-            interactions = {
-                chat = {
-                    adapter = "pi",
-                    slash_commands = {
-                        -- チャット／入力欄で ACP 設定をローカルに開く（Pi へ送信しない）
-                        ["acp_session_options"] = {
-                            keymaps = {
-                                modes = { n = { "gO" } },
                             },
                         },
                     },
+                    inline = {
+                        adapter = "pi",
+                    },
                 },
-                inline = {
-                    adapter = "pi",
-                },
-            },
-        },
+            }
+        end,
     },
 }
 

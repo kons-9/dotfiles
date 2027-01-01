@@ -1,7 +1,7 @@
 local spec = {
     {
         "ellisonleao/gruvbox.nvim",
-        priority = 1000,
+        lazy = true,
         opts = {
             bold = false,
             contrast = "soft",
@@ -9,12 +9,12 @@ local spec = {
             transparent_mode = false,
         },
     },
-    { "rebelot/kanagawa.nvim" },
-    { "folke/tokyonight.nvim" },
-    { "w0ng/vim-hybrid" },
-    { "cocopon/iceberg.vim" },
-    { "tomasr/molokai" },
-    { "altercation/vim-colors-solarized" },
-    { "scottmckendry/cyberdream.nvim", opts = { transparent = false } },
+    { "rebelot/kanagawa.nvim", lazy = true },
+    { "folke/tokyonight.nvim", lazy = false, priority = 1000 },
+    { "w0ng/vim-hybrid", lazy = true },
+    { "cocopon/iceberg.vim", lazy = true },
+    { "tomasr/molokai", lazy = true },
+    { "altercation/vim-colors-solarized", lazy = true },
+    { "scottmckendry/cyberdream.nvim", lazy = true, opts = { transparent = false } },
 }
 return spec

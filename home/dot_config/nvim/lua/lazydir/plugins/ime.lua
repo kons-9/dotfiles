@@ -2,6 +2,7 @@ return {
     {
         "nabehan/skk.nvim",
         commit = "d3dd0a3857dc7f95156ab9e7c9d4d89ce1f300a7",
+        event = { "InsertEnter", "CmdlineEnter" },
         dependencies = { "saghen/blink.cmp" },
         opts = function()
             return {

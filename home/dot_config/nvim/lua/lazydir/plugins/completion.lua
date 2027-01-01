@@ -4,8 +4,8 @@
 -- focus updates are deferred via vim.schedule during the SKK "select" phase.
 local function skk_select_step(method)
     return function()
-        local ok, henkan = pcall(require, "skk.henkan.state")
-        if ok and henkan.get_phase() == "select" then
+        local henkan = package.loaded["skk.henkan.state"]
+        if henkan and henkan.get_phase() == "select" then
             vim.schedule(henkan[method])
             return true
         end
@@ -16,7 +16,7 @@ local spec = {
     {
         "saghen/blink.cmp",
         version = "1.*",
-        event = "VeryLazy",
+        event = { "InsertEnter", "CmdlineEnter" },
         opts = {
             keymap = {
                 preset = "none",

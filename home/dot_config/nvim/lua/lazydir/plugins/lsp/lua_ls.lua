@@ -8,7 +8,10 @@ return {
                 globals = { "vim", "hs" },
             },
             workspace = {
-                library = vim.api.nvim_get_runtime_file("", true),
+                library = {
+                    vim.env.VIMRUNTIME,
+                    vim.fn.stdpath("config") .. "/lua",
+                },
                 checkThirdParty = false,
             },
             telemetry = {

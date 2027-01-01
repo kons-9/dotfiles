@@ -133,11 +133,34 @@ vim.api.nvim_create_autocmd("FileType", {
 -- AI や外部ツールによるファイル変更を自動でバッファへ反映する
 vim.o.autoread = true
 local autoread_group = vim.api.nvim_create_augroup("AutoChecktime", { clear = true })
+local last_focus_check_ms = 0
+local last_buf_check_ms = 0
 vim.api.nvim_create_autocmd({ "FocusGained", "BufEnter", "CursorHold" }, {
     group = autoread_group,
-    callback = function()
-        if vim.fn.mode() ~= "c" then
+    callback = function(ev)
+        if vim.fn.mode() == "c" or vim.fn.getcmdwintype() ~= "" then
+            return
+        end
+        if ev.buf and vim.api.nvim_buf_is_valid(ev.buf) and vim.bo[ev.buf].buftype ~= "" then
+            return
+        end
+        local now = vim.uv.now()
+        if ev.event == "FocusGained" then
+            if now - last_focus_check_ms < 1000 then
+                return
+            end
+            last_focus_check_ms = now
             vim.cmd("silent! checktime")
+        else
+            if now - last_buf_check_ms < 1500 then
+                return
+            end
+            last_buf_check_ms = now
+            if ev.event == "BufEnter" and ev.buf and vim.api.nvim_buf_is_valid(ev.buf) then
+                vim.cmd("silent! checktime " .. ev.buf)
+            else
+                vim.cmd("silent! checktime")
+            end
         end
     end,
 })

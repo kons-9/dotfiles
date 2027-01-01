@@ -1,6 +1,7 @@
 local spec = {
     {
         "neovim/nvim-lspconfig",
+        event = { "BufReadPre", "BufNewFile" },
         dependencies = { "williamboman/mason.nvim" },
         init = function()
             local augroup = vim.api.nvim_create_augroup("UserLspConfig", { clear = true })
@@ -50,6 +51,8 @@ local spec = {
     },
     {
         "williamboman/mason.nvim",
+        event = { "BufReadPre", "BufNewFile" },
+        cmd = { "Mason", "LspInfo", "LspStart", "LspRestart" },
         dependencies = { "neovim/nvim-lspconfig", "williamboman/mason-lspconfig.nvim" },
         build = ":MasonUpdate",
         config = function()

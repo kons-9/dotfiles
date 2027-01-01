@@ -98,12 +98,16 @@ local spec = {
           if name == "" then
             return false
           end
+          if name:find("[CodeCompanion]", 1, true) == nil
+            and name:find("codecompanion_chat_input", 1, true) == nil
+          then
+            return false
+          end
           local st = uv.fs_stat(name)
           if st and st.type == "file" then
             return false
           end
-          return name:find("[CodeCompanion]", 1, true) ~= nil
-            or name:find("codecompanion_chat_input", 1, true) ~= nil
+          return true
         end,
         before_restore = function()
           -- Prevent stale session localoptions winbar expressions from crashing

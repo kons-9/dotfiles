@@ -1,17 +1,21 @@
 local spec = {
     {
         "nvim-lualine/lualine.nvim",
+        event = "VeryLazy",
         opts = {
             options = {
                 theme = "iceberg_dark",
                 globalstatus = true,
                 -- SKK mode switches can leave the cursor and Neovim mode unchanged.
-                refresh = { statusline = 200 },
+                refresh = { statusline = 1000 },
             },
             sections = {
                 lualine_a = {
                     "mode",
                     function()
+                        if not package.loaded["skk"] then
+                            return ""
+                        end
                         local skk = package.loaded["skk.capture"]
                         return skk and skk.mode_label() or ""
                     end,
