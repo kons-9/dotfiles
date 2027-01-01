@@ -6,7 +6,6 @@ return {
         opts = function()
             return {
                 buffer_enter_key = "<C-j>",
-                cmdline_enter_key = "<F6>", -- Keep <C-j> for command history.
                 user_dictionary = vim.fs.joinpath(vim.fn.stdpath("data"), "skk", "SKK-JISYO.user"),
                 dictionaries = {
                     { path = vim.fs.joinpath(vim.fn.stdpath("config"), "skk", "SKK-JISYO.L"), encoding = "euc-jp" },
@@ -19,7 +18,6 @@ return {
             }
         end,
         config = function(_, opts)
-            local capture = require("skk.capture")
             local henkan = require("skk.henkan.state")
 
             require("skk").setup(opts)
@@ -45,27 +43,34 @@ return {
                 henkan.confirm_text(text)
             end
             henkan._trigger_registration = function() end
-
-            vim.keymap.set({ "i", "c" }, "?", function()
-                if capture.get_mode() == "hira" and not henkan.is_active() then
-                    return "？"
-                end
-                return "?"
-            end, { expr = true, desc = "Full-width question mark in SKK hiragana mode" })
-
-            local llm_ime = require("llm_ime")
-            vim.keymap.set({ "n", "x" }, "<leader>tj", function()
-                llm_ime.convert("ja")
-            end, { desc = "LLM IME: Convert to Japanese" })
-            vim.keymap.set({ "n", "x" }, "<leader>te", function()
-                llm_ime.convert("en")
-            end, { desc = "LLM IME: Convert to English" })
-            vim.api.nvim_create_user_command("LlmImeJa", function()
-                llm_ime.convert("ja")
-            end, { range = true, desc = "Convert line/selection to Japanese" })
-            vim.api.nvim_create_user_command("LlmImeEn", function()
-                llm_ime.convert("en")
-            end, { range = true, desc = "Convert line/selection to English" })
+            -- コマンドラインの <C-j> は履歴移動（keymapping.lua）を優先する
+            vim.keymap.set("c", "<C-j>", "<C-n>", { silent = true, desc = "command history down" })
         end,
+    },
+    {
+        dir = vim.fs.joinpath(vim.fn.stdpath("config"), "plugins", "llm-ime.nvim"),
+        name = "llm-ime.nvim",
+        cmd = { "LlmImeJa", "LlmImeEn" },
+        keys = {
+            {
+                "<leader>tj",
+                function()
+                    require("llm_ime").convert("ja")
+                end,
+                mode = { "n", "x" },
+                desc = "LLM IME: Convert to Japanese",
+            },
+            {
+                "<leader>te",
+                function()
+                    require("llm_ime").convert("en")
+                end,
+                mode = { "n", "x" },
+                desc = "LLM IME: Convert to English",
+            },
+        },
+        opts = {
+            model = vim.env.NVIM_IME_LLM_MODEL or "claude-haiku-5.5",
+        },
     },
 }
