@@ -6,11 +6,9 @@ vim.opt.ambiwidth = 'single'
 
 if vim.g.vscode then
     -- must have nvim
-    require('utils')
     require('keymapping')
     require('env/vscode')
 else
-    require('utils')
     require('abbreviation')
     require('options')
     require('keymapping')

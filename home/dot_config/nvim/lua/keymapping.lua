@@ -1,49 +1,49 @@
 -- leader
-g.mapleader = ' '
+vim.g.mapleader = ' '
+
+local function map(mode, lhs, rhs, opts)
+    vim.keymap.set(mode, lhs, rhs, vim.tbl_extend('force', { silent = true }, opts or {}))
+end
 
 -- buflist setting
-utils.keymap('n', '[b', ':bprevious<CR>', { desc = 'previous buffer' })
-utils.keymap('n', ']b', ':bnext<CR>', { desc = 'next buffer' })
-utils.keymap('n', '[B', ':bfirst<CR>', { desc = 'first buffer' })
-utils.keymap('n', ']B', ':blast<CR>', { desc = 'last buffer' })
+map('n', '[b', ':bprevious<CR>', { desc = 'previous buffer' })
+map('n', ']b', ':bnext<CR>', { desc = 'next buffer' })
+map('n', '[B', ':bfirst<CR>', { desc = 'first buffer' })
+map('n', ']B', ':blast<CR>', { desc = 'last buffer' })
 
 -- carsor movement
-utils.keymap('n', 'j', 'gj', { desc = 'move down' })
-utils.keymap('n', 'k', 'gk', { desc = 'move up' })
+map('n', 'j', 'gj', { desc = 'move down' })
+map('n', 'k', 'gk', { desc = 'move up' })
 
 -- command history setting
--- utils.keymap('c', '<C-p>', '<Tab>', { desc = 'command history up', expr = false, silent = true, noremap = true})
--- utils.keymap('c', '<C-n>', '<S-Tab>', { desc = 'command history down', expr = false, silent = true, noremap = true})
-utils.keymap('c', '<C-j>', '<C-n>', { desc = 'command history down' })
-utils.keymap('c', '<C-k>', '<C-p>', { desc = 'command history up' })
+-- map('c', '<C-p>', '<Tab>', { desc = 'command history up', expr = false, silent = true })
+-- map('c', '<C-n>', '<S-Tab>', { desc = 'command history down', expr = false, silent = true })
+map('c', '<C-j>', '<C-n>', { desc = 'command history down' })
+map('c', '<C-k>', '<C-p>', { desc = 'command history up' })
 
 -- disable arrow
-utils.keymap('n', '<Up>', 'H', { desc = 'move to first' })
-utils.keymap('n', '<Down>', 'L', { desc = 'move to last' })
-utils.keymap('n', '<Left>', '<Nop>', { desc = 'disable arrow' })
-utils.keymap('n', '<Right>', '<Nop>', { desc = 'disable arrow' })
+map('n', '<Up>', 'H', { desc = 'move to first' })
+map('n', '<Down>', 'L', { desc = 'move to last' })
+map('n', '<Left>', '<Nop>', { desc = 'disable arrow' })
+map('n', '<Right>', '<Nop>', { desc = 'disable arrow' })
 
 -- first last
-utils.keymap('n', 'H', '^', { desc = 'move to first' })
-utils.keymap('n', 'L', '$', { desc = 'move to last' })
-utils.keymap('o', 'H', '^', { desc = 'move to first' })
-utils.keymap('o', 'L', '$', { desc = 'move to last' })
-utils.keymap('v', 'H', '^', { desc = 'move to first' })
-utils.keymap('v', 'L', '$', { desc = 'move to last' })
+map({ 'n', 'o', 'v' }, 'H', '^', { desc = 'move to first' })
+map({ 'n', 'o', 'v' }, 'L', '$', { desc = 'move to last' })
 
 -- nohilight
-utils.keymap('n', '<C-h>', ':noh<cr>', { desc = 'nohilight' })
-utils.keymap('n', '<BS>', ':noh<cr>', { desc = 'nohilight' })
+map('n', '<C-h>', ':noh<cr>', { desc = 'nohilight' })
+map('n', '<BS>', ':noh<cr>', { desc = 'nohilight' })
 
 -- etc...
-utils.keymap('c', '%%', "getcmdtype()==':' ? expand('%:h').'/' : '%%'", { desc = 'expand parent directory', expr = true })
-utils.keymap('c', 'w!!', 'w !sudo tee > /dev/null %<CR>:e!<CR>', { desc = 'write as sudo' })
+map('c', '%%', "getcmdtype()==':' ? expand('%:h').'/' : '%%'", { desc = 'expand parent directory', expr = true })
+map('c', 'w!!', 'w !sudo tee > /dev/null %<CR>:e!<CR>', { desc = 'write as sudo' })
 
 -- terminal
-utils.keymap('t', '<Esc>', '<C-\\><C-n>', { desc = 'exit terminal' })
-utils.keymap('n', '<C-[>', '<Esc>', { desc = 'exit terminal' })
-utils.keymap('i', '<C-[>', '<Esc>', { desc = 'exit terminal' })
-utils.keymap('v', '<C-[>', '<Esc>', { desc = 'exit terminal' })
+map('t', '<Esc>', '<C-\\><C-n>', { desc = 'exit terminal' })
+map('n', '<C-[>', '<Esc>', { desc = 'escape' })
+map('i', '<C-[>', '<Esc>', { desc = 'escape' })
+map('v', '<C-[>', '<Esc>', { desc = 'escape' })
 
 vim.api.nvim_create_autocmd('TermOpen', {
     group = vim.api.nvim_create_augroup('TerminalInsertMode', { clear = true }),
@@ -51,11 +51,15 @@ vim.api.nvim_create_autocmd('TermOpen', {
         vim.cmd.startinsert()
     end,
 })
--- utils.keymap('t', '<C-p>', '<Up>', { desc = 'move up' })
--- utils.keymap('t', '<C-n>', '<Down>', { desc = 'move down' })
+-- map('t', '<C-p>', '<Up>', { desc = 'move up' })
+-- map('t', '<C-n>', '<Down>', { desc = 'move down' })
 
 -- add escape for us keyboard
-utils.keymap('t', '<C-]>', '<C-\\><C-n>', { desc = 'exit terminal' })
-utils.keymap('n', '<C-]>', '<Esc>', { desc = 'exit terminal' })
-utils.keymap('i', '<C-]>', '<Esc>', { desc = 'exit terminal' })
-utils.keymap('v', '<C-]>', '<Esc>', { desc = 'exit terminal' })
+map('t', '<C-]>', '<C-\\><C-n>', { desc = 'exit terminal' })
+map('n', '<C-]>', '<Esc>', { desc = 'escape' })
+map('i', '<C-]>', '<Esc>', { desc = 'escape' })
+map('v', '<C-]>', '<Esc>', { desc = 'escape' })
+
+if not vim.g.vscode then
+    require('keymapping.agent_chat').setup()
+end

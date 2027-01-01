@@ -18,6 +18,11 @@ require('lazydir.plugin_usage').setup()
 require('lazy').setup({
     { import = "lazydir.ftplugins"},
     { import = "lazydir.plugins" },
+}, {
+    change_detection = {
+        enabled = false,
+        notify = false,
+    },
 })
 
 -- disable default plugins

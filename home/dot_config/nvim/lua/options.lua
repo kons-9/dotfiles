@@ -129,3 +129,34 @@ vim.api.nvim_create_autocmd("FileType", {
         vim.bo.commentstring = "/* %s */"
     end,
 })
+
+-- AI や外部ツールによるファイル変更を自動でバッファへ反映する
+vim.o.autoread = true
+local autoread_group = vim.api.nvim_create_augroup("AutoChecktime", { clear = true })
+vim.api.nvim_create_autocmd({ "FocusGained", "BufEnter", "CursorHold" }, {
+    group = autoread_group,
+    callback = function()
+        if vim.fn.mode() ~= "c" then
+            vim.cmd("silent! checktime")
+        end
+    end,
+})
+vim.api.nvim_create_autocmd("User", {
+    group = autoread_group,
+    pattern = "AgentChatTurnDone",
+    callback = function()
+        vim.cmd("silent! checktime")
+    end,
+})
+
+-- :messages の内容を通常バッファ（yy / 検索可能）に開く
+vim.api.nvim_create_user_command("Messages", function()
+    local out = vim.api.nvim_exec2("messages", { output = true }).output
+    vim.cmd("botright new")
+    local buf = vim.api.nvim_get_current_buf()
+    vim.bo[buf].buftype = "nofile"
+    vim.bo[buf].bufhidden = "wipe"
+    vim.bo[buf].swapfile = false
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, vim.split(out, "\n", { plain = true }))
+    vim.cmd("normal! G")
+end, { desc = "Open :messages in a scratch buffer" })

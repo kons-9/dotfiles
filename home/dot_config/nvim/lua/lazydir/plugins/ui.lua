@@ -42,34 +42,5 @@ local spec = {
         event = { "BufReadPost", "BufNewFile" },
         opts = {},
     },
-    {
-        "j-hui/fidget.nvim",
-        event = "LspAttach",
-        opts = {},
-    },
-    {
-        "akinsho/bufferline.nvim",
-        dependencies = {
-            "nvim-tree/nvim-web-devicons",
-        },
-        config = function()
-            local bufferline = require("bufferline")
-            bufferline.setup({
-                options = {
-                    style_preset = {
-                        bufferline.style_preset.no_italic
-                    },
-                    diagnostics = "nvim_lsp",
-                    diagnostics_indicator = function(count, level, diagnostics_dict, context)
-                        local icon = level:match("error") and " " or " "
-                        return " " .. icon .. count
-                    end,
-                    indicator = {
-                        style = 'underline',
-                    },
-                },
-            })
-        end,
-    },
 }
 return spec
