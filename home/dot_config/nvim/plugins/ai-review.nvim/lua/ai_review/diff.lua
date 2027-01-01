@@ -49,24 +49,12 @@ local function create_readonly_scratch_buf(change, prefix, lines)
   return buf
 end
 
---- Compute unified diff lines for a change (used by picker preview).
+--- Format unified diff lines from base and current raw bytes.
 ---@param change table
----@param resolve_base? fun(repo_root: string): string
+---@param base_bytes string
+---@param current_bytes string
 ---@return string[]
-function M.get_unified_diff(change, resolve_base)
-  local base_ref = change.base or (resolve_base and resolve_base(change.repo_root)) or "HEAD"
-  local base_bytes = ""
-  if change.status ~= "A" and base_ref ~= core_snapshot.EMPTY_TREE_OID then
-    local raw = git.show_bytes(change.repo_root, base_ref, change.path)
-    base_bytes = raw or ""
-  end
-
-  local current_bytes = ""
-  if change.status ~= "D" then
-    local raw = fs.read_file_bytes(change.abs_path)
-    current_bytes = raw or ""
-  end
-
+local function format_unified_diff(change, base_bytes, current_bytes)
   if base_bytes:find("\0", 1, true) or current_bytes:find("\0", 1, true) then
     return {
       string.format("--- a/%s", change.path),
@@ -95,6 +83,50 @@ function M.get_unified_diff(change, resolve_base)
   end
 
   return lines
+end
+
+--- Compute unified diff lines for a change (used by picker preview).
+---@param change table
+---@param resolve_base? fun(repo_root: string): string
+---@return string[]
+function M.get_unified_diff(change, resolve_base)
+  local base_ref = change.base or (resolve_base and resolve_base(change.repo_root)) or "HEAD"
+  local base_bytes = ""
+  if change.status ~= "A" and base_ref ~= core_snapshot.EMPTY_TREE_OID then
+    local raw = git.show_bytes(change.repo_root, base_ref, change.path)
+    base_bytes = raw or ""
+  end
+
+  local current_bytes = ""
+  if change.status ~= "D" then
+    local raw = fs.read_file_bytes(change.abs_path)
+    current_bytes = raw or ""
+  end
+
+  return format_unified_diff(change, base_bytes, current_bytes)
+end
+
+--- Compute unified diff lines for a change asynchronously (used by picker preview).
+---@param change table
+---@param resolve_base? fun(repo_root: string): string
+---@param cb fun(lines: string[])
+function M.get_unified_diff_async(change, resolve_base, cb)
+  local base_ref = change.base or (resolve_base and resolve_base(change.repo_root)) or "HEAD"
+
+  local current_bytes = ""
+  if change.status ~= "D" then
+    local raw = fs.read_file_bytes(change.abs_path)
+    current_bytes = raw or ""
+  end
+
+  if change.status == "A" or base_ref == core_snapshot.EMPTY_TREE_OID then
+    cb(format_unified_diff(change, "", current_bytes))
+    return
+  end
+
+  git.show_bytes_async(change.repo_root, base_ref, change.path, function(raw)
+    cb(format_unified_diff(change, raw or "", current_bytes))
+  end)
 end
 
 --- Open a side-by-side diff for a change:

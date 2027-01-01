@@ -588,7 +588,13 @@ local suite_ok, suite_err = pcall(function()
         highlight = function() end,
       },
     })
-    assert_true(preview_lines ~= nil and #preview_lines >= 2, "picker preview rendered diff lines")
+    assert_true(
+      vim.wait(2000, function()
+        return preview_lines ~= nil
+      end),
+      "picker preview rendered diff lines"
+    )
+    assert_true(#preview_lines >= 2, "picker preview rendered diff lines")
 
     -- Verify configured keybindings wired from setup({ picker_keys = ... })
     local input_keys = captured_opts.win.input.keys
@@ -699,6 +705,149 @@ local suite_ok, suite_err = pcall(function()
     -- Clean up remaining change in repo2
     ai_review.undo_all({ force = true })
     assert_eq(#ai_review.get_changes(), 0, "all changes cleaned")
+  end)
+
+  -- Verify git.get_git_dir resolves .git directly (directory and gitfile)
+  run_test("git.get_git_dir resolves .git directory and worktree/submodule gitdir file without shelling out", function()
+    assert_eq(git.get_git_dir(repo1), repo1 .. "/.git", "get_git_dir returns .git directory directly")
+
+    local fake_wt = tmp_root .. "/fake_wt"
+    local fake_gd = tmp_root .. "/fake_gitdir"
+    vim.fn.mkdir(fake_wt, "p")
+    vim.fn.mkdir(fake_gd, "p")
+    write_file(fake_wt .. "/.git", "gitdir: ../fake_gitdir\n")
+    assert_eq(git.get_git_dir(fake_wt), fake_gd, "get_git_dir resolves relative gitdir file")
+  end)
+
+  run_test("core_changes.has_reviewed allows get_changes to skip hashing unreviewed files", function()
+    ai_review.clear_reviewed()
+    apply_ai_edits()
+    local hash_calls = 0
+    local orig_hash = fs.compute_change_hash
+    fs.compute_change_hash = function(item)
+      hash_calls = hash_calls + 1
+      return orig_hash(item)
+    end
+    local changes = ai_review.get_changes()
+    fs.compute_change_hash = orig_hash
+    assert_eq(#changes, 3, "3 changes detected")
+    assert_eq(hash_calls, 0, "no files hashed when none are marked reviewed")
+
+    ai_review.toggle_reviewed(changes[1])
+    hash_calls = 0
+    fs.compute_change_hash = function(item)
+      hash_calls = hash_calls + 1
+      return orig_hash(item)
+    end
+    local changes2 = ai_review.get_changes()
+    fs.compute_change_hash = orig_hash
+    assert_eq(hash_calls, 1, "only the 1 reviewed file was hashed")
+    assert_eq(changes2[1].reviewed, true, "reviewed item stayed reviewed")
+
+    ai_review.clear_reviewed()
+    ai_review.undo_all({ force = true })
+  end)
+
+  run_test("snacks preview memoizes lines, discards stale async previews, and updates toggle_reviewed in-place", function()
+    local snacks_mod = require("ai_review.integrations.snacks")
+    local captured = nil
+    local orig_snacks = _G.Snacks
+    _G.Snacks = {
+      picker = {
+        pick = function(opts)
+          captured = opts
+        end,
+      },
+    }
+
+    local pending_cbs = {}
+    local async_calls = 0
+    local item_a = {
+      text = "[ ] M +1 -0 [r] a.lua",
+      change = { repo_root = "/tmp/r", repo_name = "r", path = "a.lua", status = "M", added = 1, removed = 0, base = "HEAD", reviewed = false },
+    }
+    local item_b = {
+      text = "[ ] M +2 -0 [r] b.lua",
+      change = { repo_root = "/tmp/r", repo_name = "r", path = "b.lua", status = "M", added = 2, removed = 0, base = "HEAD", reviewed = false },
+    }
+
+    snacks_mod.open_changes({
+      title = "Test",
+      get_items = function()
+        return { item_a, item_b }
+      end,
+      format_change_line = core_changes.format_change_line,
+      get_preview_lines = function()
+        error("sync fallback should not run when async handler provided")
+      end,
+      get_unified_diff_async = function(change, cb)
+        async_calls = async_calls + 1
+        pending_cbs[#pending_cbs + 1] = { path = change.path, cb = cb }
+      end,
+      on_confirm = function() end,
+      on_undo = function()
+        return false
+      end,
+      on_toggle_reviewed = function(c)
+        c.reviewed = not c.reviewed
+        return c.reviewed
+      end,
+    })
+
+    local rendered = {}
+    local function make_ctx(it)
+      return {
+        item = it,
+        preview = {
+          reset = function() end,
+          set_title = function() end,
+          set_lines = function(_, lines)
+            rendered[#rendered + 1] = { path = it.change.path, lines = lines }
+          end,
+          highlight = function() end,
+        },
+      }
+    end
+
+    -- Trigger preview A, then immediately preview B before A completes
+    captured.preview(make_ctx(item_a))
+    captured.preview(make_ctx(item_b))
+    assert_eq(async_calls, 2, "two async preview fetches triggered")
+
+    -- A resolves late -> cached, but NOT rendered because token is stale
+    pending_cbs[1].cb({ "diff A" })
+    assert_eq(#rendered, 0, "stale preview A discarded")
+
+    -- B resolves -> rendered
+    pending_cbs[2].cb({ "diff B" })
+    assert_eq(#rendered, 1, "current preview B rendered")
+    assert_eq(rendered[1].lines[1], "diff B", "preview B lines")
+
+    -- Re-selecting A hits memoization cache with 0 new async calls
+    captured.preview(make_ctx(item_a))
+    assert_eq(async_calls, 2, "cached preview A did not re-fetch")
+    assert_eq(#rendered, 2, "cached preview A rendered immediately")
+    assert_eq(rendered[2].lines[1], "diff A", "cached preview A lines")
+
+    -- toggle_reviewed updates item.change.reviewed and item.text in-place and calls picker.list:update without picker:find
+    local list_updated = false
+    local find_called = false
+    captured.actions.toggle_reviewed({
+      list = {
+        update = function(_, opts)
+          list_updated = opts and opts.force == true
+        end,
+      },
+      find = function()
+        find_called = true
+      end,
+    }, item_a)
+    assert_eq(item_a.change.reviewed, true, "item_a marked reviewed in-place")
+    assert_true(vim.startswith(item_a.text, "[x] "), "item_a.text updated in-place")
+    assert_true(list_updated, "picker.list:update({ force = true }) called")
+    assert_eq(find_called, false, "picker:find was NOT called on toggle_reviewed")
+
+    _G.Snacks = orig_snacks
   end)
 
   local bash_cmd, bash_skip_reason = resolve_bash_cmd()

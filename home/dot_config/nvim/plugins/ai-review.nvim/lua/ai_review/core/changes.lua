@@ -220,6 +220,13 @@ function M.make_content_hash(change, file_bytes, hash_fn)
   return "D:" .. hash_fn((change.base or "") .. "\0" .. change.path)
 end
 
+--- Check whether any reviewed hash is currently stored for a change item.
+---@param change table
+---@return boolean
+function M.has_reviewed(change)
+  return reviewed_hashes[M.reviewed_key(change)] ~= nil
+end
+
 --- Check whether a change is currently marked reviewed (auto-clearing if content hash changed).
 ---@param change table
 ---@param current_hash string

@@ -8,6 +8,14 @@ local M = {}
 M.EMPTY_TREE_OID = core_snapshot.EMPTY_TREE_OID
 M.normalize_path = core_changes.normalize_path
 
+local git_executable = vim.fn.executable("git") == 1
+
+--- Return whether `git` CLI is available in PATH (cached at module load).
+---@return boolean
+function M.is_available()
+  return git_executable
+end
+
 M.AUTHOR_ENV = {
   GIT_AUTHOR_NAME = "ai-review",
   GIT_AUTHOR_EMAIL = "ai-review@local",
@@ -29,6 +37,14 @@ end
 ---@return { ok: boolean, code: integer, stdout: string, stderr: string }
 function M.run(repo_root, args, opts)
   opts = opts or {}
+  if not git_executable then
+    return {
+      ok = false,
+      code = -1,
+      stdout = "",
+      stderr = "git CLI is not available in PATH",
+    }
+  end
   local cmd = { "git" }
   for i = 1, #args do
     cmd[#cmd + 1] = args[i]
@@ -76,6 +92,35 @@ end
 ---@param repo_root string
 ---@return string?
 function M.get_git_dir(repo_root)
+  if type(repo_root) == "string" and repo_root ~= "" then
+    local norm_root = M.normalize_path(repo_root)
+    local dot_git = norm_root .. "/.git"
+    local stat = vim.uv.fs_stat(dot_git)
+    if stat then
+      if stat.type == "directory" then
+        return dot_git
+      elseif stat.type == "file" then
+        local fd = vim.uv.fs_open(dot_git, "r", 438)
+        if fd then
+          local content = vim.uv.fs_read(fd, stat.size, 0)
+          vim.uv.fs_close(fd)
+          if type(content) == "string" then
+            local gitdir = content:match("^gitdir:%s*([^\r\n]+)")
+            if gitdir then
+              gitdir = M.normalize_path((gitdir:gsub("%s+$", "")))
+              if gitdir ~= "" then
+                if gitdir:match("^/") or gitdir:match("^%a:/") then
+                  return gitdir
+                end
+                return M.normalize_path(vim.fs.normalize(norm_root .. "/" .. gitdir))
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
   local res = M.run(repo_root, { "rev-parse", "--absolute-git-dir" }, { text = true })
   if res.ok then
     local gd = M.trim(res.stdout)
@@ -247,6 +292,38 @@ function M.show_bytes(repo_root, ref, rel_path)
     return nil, M.trim(res.stderr)
   end
   return res.stdout, nil
+end
+
+--- Read exact raw bytes of a file at a git revision asynchronously (binary-safe).
+---@param repo_root string
+---@param ref string
+---@param rel_path string
+---@param cb fun(bytes?: string, err?: string)
+function M.show_bytes_async(repo_root, ref, rel_path, cb)
+  if not git_executable then
+    vim.schedule(function()
+      cb(nil, "git CLI is not available in PATH")
+    end)
+    return
+  end
+  local spec = string.format("%s:%s", ref, rel_path)
+  local ok, proc = pcall(
+    vim.system,
+    { "git", "show", spec },
+    { cwd = repo_root, text = false },
+    vim.schedule_wrap(function(result)
+      if result and result.code == 0 then
+        cb(result.stdout or "", nil)
+      else
+        cb(nil, M.trim((result and result.stderr) or "git show failed"))
+      end
+    end)
+  )
+  if not ok then
+    vim.schedule(function()
+      cb(nil, tostring(proc))
+    end)
+  end
 end
 
 --- Copy a file using libuv if it exists.

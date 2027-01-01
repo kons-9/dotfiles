@@ -60,8 +60,11 @@ function M.ensure_autocmds()
       if not vim.api.nvim_buf_is_valid(ev.buf) then
         return
       end
+      if vim.bo[ev.buf].buftype ~= "" then
+        return
+      end
       local name = vim.api.nvim_buf_get_name(ev.buf)
-      if name == "" then
+      if name == "" or name:match("^%a[%w+.-]*://") then
         return
       end
       local session = core_pr.find_session_for_path(git.normalize_path(name))

@@ -42,17 +42,11 @@ function M.is_available()
   return M.get_pick() ~= nil
 end
 
---- Render unified diff preview inside a Snacks.picker preview context.
+--- Apply preview lines and diff highlighting to a Snacks.picker preview context.
 ---@param ctx table
----@param get_preview_lines fun(change: table): string[]
-local function render_diff_preview(ctx, get_preview_lines)
-  if not ctx or not ctx.item or not ctx.item.change then
-    return
-  end
-  local change = ctx.item.change
-  local lines = get_preview_lines(change)
-  local title = string.format("[%s] %s (%s)", change.repo_name, change.path, change.status)
-
+---@param title string
+---@param lines string[]
+local function apply_preview_lines(ctx, title, lines)
   if ctx.preview and type(ctx.preview.set_lines) == "function" then
     if type(ctx.preview.reset) == "function" then
       ctx.preview:reset()
@@ -72,8 +66,62 @@ local function render_diff_preview(ctx, get_preview_lines)
   end
 end
 
+---@param change table
+---@return string
+local function preview_cache_key(change)
+  return table.concat({
+    tostring(change.repo_root or ""),
+    tostring(change.base or ""),
+    tostring(change.path or ""),
+  }, "\0")
+end
+
+--- Render unified diff preview inside a Snacks.picker preview context.
+--- Memoizes lines per `(repo_root, base_ref, path)` for the lifetime of the picker
+--- and discards stale async responses using a monotonic request token.
+---@param ctx table
+---@param get_preview_lines fun(change: table): string[]
+---@param get_preview_lines_async? fun(change: table, cb: fun(lines: string[]))
+---@param state { cache: table<string, string[]>, token: integer }
+local function render_diff_preview(ctx, get_preview_lines, get_preview_lines_async, state)
+  if not ctx or not ctx.item or not ctx.item.change then
+    return
+  end
+  local change = ctx.item.change
+  local title = string.format("[%s] %s (%s)", change.repo_name, change.path, change.status)
+  local key = preview_cache_key(change)
+
+  state.token = state.token + 1
+  local req_token = state.token
+
+  local cached = state.cache[key]
+  if cached ~= nil then
+    apply_preview_lines(ctx, title, cached)
+    return
+  end
+
+  if type(get_preview_lines_async) == "function" then
+    get_preview_lines_async(change, function(lines)
+      lines = lines or {}
+      state.cache[key] = lines
+      if state.token ~= req_token then
+        return
+      end
+      if ctx.picker and ctx.picker.closed then
+        return
+      end
+      apply_preview_lines(ctx, title, lines)
+    end)
+    return
+  end
+
+  local lines = get_preview_lines(change)
+  state.cache[key] = lines
+  apply_preview_lines(ctx, title, lines)
+end
+
 --- Open the changes picker via Snacks.picker.
----@param spec { title: string, get_items: fun(): table[], get_preview_lines: fun(change: table): string[], on_confirm: fun(change: table), on_undo: fun(change: table): boolean, on_toggle_reviewed: fun(change: table), picker_keys?: table }
+---@param spec { title: string, get_items: fun(): table[], format_change_line?: fun(change: table): string, get_preview_lines: fun(change: table): string[], get_unified_diff_async?: fun(change: table, cb: fun(lines: string[])), on_confirm: fun(change: table), on_undo: fun(change: table): boolean, on_toggle_reviewed: fun(change: table): boolean?, picker_keys?: table }
 ---@return boolean opened
 function M.open_changes(spec)
   local snacks_pick = M.get_pick()
@@ -84,6 +132,10 @@ function M.open_changes(spec)
   local picker_keys = type(spec.picker_keys) == "table" and spec.picker_keys or {}
   local input_keys = type(picker_keys.input) == "table" and picker_keys.input or {}
   local list_keys = type(picker_keys.list) == "table" and picker_keys.list or {}
+  local preview_state = {
+    cache = {},
+    token = 0,
+  }
 
   snacks_pick({
     source = "ai_review",
@@ -103,7 +155,7 @@ function M.open_changes(spec)
       }
     end,
     preview = function(ctx)
-      render_diff_preview(ctx, spec.get_preview_lines)
+      render_diff_preview(ctx, spec.get_preview_lines, spec.get_unified_diff_async, preview_state)
     end,
     confirm = function(picker, item)
       if picker and type(picker.close) == "function" then
@@ -122,6 +174,7 @@ function M.open_changes(spec)
           return
         end
         if spec.on_undo(item.change) then
+          preview_state.cache[preview_cache_key(item.change)] = nil
           if picker and type(picker.find) == "function" then
             picker:find()
           end
@@ -131,9 +184,26 @@ function M.open_changes(spec)
         if not item or not item.change then
           return
         end
-        spec.on_toggle_reviewed(item.change)
-        if picker and type(picker.find) == "function" then
-          picker:find()
+        local new_state = spec.on_toggle_reviewed(item.change)
+        if type(new_state) == "boolean" then
+          item.change.reviewed = new_state
+        end
+        if type(spec.format_change_line) == "function" then
+          item.text = spec.format_change_line(item.change)
+        elseif type(item.text) == "string" then
+          item.text = item.text:gsub("^%[[ x]%]", item.change.reviewed and "[x]" or "[ ]")
+        end
+        if picker then
+          if type(picker.list) == "table" and type(picker.list.update) == "function" then
+            picker.list:update({ force = true })
+          elseif type(picker.list) == "table" and type(picker.list.render) == "function" then
+            picker.list.dirty = true
+            picker.list:render()
+          elseif type(picker.refresh) == "function" then
+            picker:refresh()
+          elseif type(picker.find) == "function" then
+            picker:find()
+          end
         end
       end,
     },

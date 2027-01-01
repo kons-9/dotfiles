@@ -36,6 +36,7 @@ return {
         },
         event = "User WorkspaceChanged",
         opts = {
+            auto_refresh = false,
             picker_keys = {
                 input = {
                     ["u"] = { "undo_file", mode = { "n" }, desc = "Undo file" },

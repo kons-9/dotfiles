@@ -3,11 +3,22 @@ local core_pr = require("pr_review.core.pr")
 local M = {}
 
 local DEFAULT_GH_CMD = "gh"
+local default_gh_executable = vim.fn.executable(DEFAULT_GH_CMD) == 1
+local executable_cache = {
+  [DEFAULT_GH_CMD] = default_gh_executable,
+}
 
 ---@param gh_cmd? string
 ---@return boolean
 function M.is_available(gh_cmd)
-  return vim.fn.executable(gh_cmd or DEFAULT_GH_CMD) == 1
+  local cmd = gh_cmd or DEFAULT_GH_CMD
+  local cached = executable_cache[cmd]
+  if cached ~= nil then
+    return cached
+  end
+  local ok = vim.fn.executable(cmd) == 1
+  executable_cache[cmd] = ok
+  return ok
 end
 
 ---@param text? string
@@ -159,6 +170,89 @@ function M.list_prs(opts)
     end
   end
   return normalized, nil
+end
+
+---List pull requests asynchronously for a repository using `vim.system`.
+---@param repo_root string
+---@param opts? { cwd?: string, gh_cmd?: string, state?: string, limit?: number }
+---@param cb fun(prs?: table[], err?: string)
+function M.list_prs_async(repo_root, opts, cb)
+  opts = opts or {}
+  local gh_cmd = opts.gh_cmd or DEFAULT_GH_CMD
+  if not M.is_available(gh_cmd) then
+    vim.schedule(function()
+      cb(nil, string.format("gh CLI (%s) is not available in PATH", gh_cmd))
+    end)
+    return
+  end
+
+  local args = {
+    "pr",
+    "list",
+    "--state",
+    opts.state or "open",
+    "--json",
+    LIST_FIELDS,
+  }
+  if opts.limit then
+    table.insert(args, "--limit")
+    table.insert(args, tostring(opts.limit))
+  end
+
+  local cmd = { gh_cmd }
+  for _, arg in ipairs(args) do
+    table.insert(cmd, tostring(arg))
+  end
+
+  local sys_opts = { text = true }
+  local cwd = (repo_root and repo_root ~= "") and repo_root or opts.cwd
+  if cwd and cwd ~= "" then
+    sys_opts.cwd = cwd
+  end
+
+  local ok, proc = pcall(
+    vim.system,
+    cmd,
+    sys_opts,
+    vim.schedule_wrap(function(result)
+      if not result or result.code ~= 0 then
+        local detail = trim(result and result.stderr)
+        if detail == "" then
+          detail = trim(result and result.stdout)
+        end
+        if detail == "" then
+          detail = string.format("exit code %d", (result and result.code) or -1)
+        end
+        cb(nil, string.format("%s %s failed: %s", gh_cmd, table.concat(args, " "), detail))
+        return
+      end
+
+      local dec_ok, decoded = pcall(vim.json.decode, result.stdout or "")
+      if not dec_ok then
+        cb(nil, string.format("failed to decode gh JSON output: %s", tostring(decoded)))
+        return
+      end
+      if type(decoded) ~= "table" then
+        cb(nil, "gh pr list returned unexpected payload")
+        return
+      end
+
+      local normalized = {}
+      for _, item in ipairs(decoded) do
+        local pr = core_pr.normalize_pr(item)
+        if pr then
+          table.insert(normalized, pr)
+        end
+      end
+      cb(normalized, nil)
+    end)
+  )
+
+  if not ok then
+    vim.schedule(function()
+      cb(nil, string.format("failed to spawn %s: %s", gh_cmd, tostring(proc)))
+    end)
+  end
 end
 
 ---@param pr_ref? string|number

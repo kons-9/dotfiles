@@ -7,11 +7,25 @@ local core_undo = require("ai_review.core.undo")
 local git = require("ai_review.integrations.git")
 local workspace = require("ai_review.integrations.workspace")
 
-local ui_diff = require("ai_review.diff")
-local ui_picker = require("ai_review.picker")
-
 local autocmds = require("ai_review.autocmds")
 local fs = require("ai_review.fs")
+
+local _ui_diff = nil
+local _ui_picker = nil
+
+local function get_ui_diff()
+  if not _ui_diff then
+    _ui_diff = require("ai_review.diff")
+  end
+  return _ui_diff
+end
+
+local function get_ui_picker()
+  if not _ui_picker then
+    _ui_picker = require("ai_review.picker")
+  end
+  return _ui_picker
+end
 
 local M = {}
 
@@ -195,9 +209,10 @@ end
 ---@param opts? { repos?: table[], base?: string }
 ---@return { ref: string, id: string, label: string }
 function M.get_base_info(opts)
+  local repos = resolve_repos(opts)
   local explicit = opts and opts.base and core_snapshot.normalize_base(opts.base) or nil
-  local ref = explicit or M.get_base(opts)
-  local snaps = core_snapshot.parse_ref(ref) and M.list_snapshots(opts) or nil
+  local ref = explicit or M.get_base({ repos = repos })
+  local snaps = core_snapshot.parse_ref(ref) and M.list_snapshots({ repos = repos }) or nil
   return core_snapshot.build_base_info(ref, snaps)
 end
 
@@ -208,7 +223,7 @@ end
 function M.get_changes(opts)
   opts = opts or {}
   local repos = resolve_repos(opts)
-  local base_ref = opts.base or M.get_base({ repos = repos })
+  local base_ref = (opts.base and core_snapshot.normalize_base(opts.base)) or M.get_base({ repos = repos })
   local changes = {}
 
   for _, repo in ipairs(repos) do
@@ -226,7 +241,11 @@ function M.get_changes(opts)
           effective_base_ref
         )
         for _, item in ipairs(repo_changes) do
-          item.reviewed = core_changes.is_reviewed(item, fs.compute_change_hash(item))
+          if core_changes.has_reviewed(item) then
+            item.reviewed = core_changes.is_reviewed(item, fs.compute_change_hash(item))
+          else
+            item.reviewed = false
+          end
           changes[#changes + 1] = item
         end
       end
@@ -242,7 +261,7 @@ end
 ---@return { left_buf: integer, right_buf: integer, left_win: integer, right_win: integer }
 function M.open_diff(change, opts)
   opts = opts or {}
-  return ui_diff.open_diff(change, {
+  return get_ui_diff().open_diff(change, {
     layout = opts.layout or M.config.diff_layout or "tab",
     resolve_base = resolve_repo_base,
   })
@@ -362,7 +381,7 @@ function M.undo_repo(repo_root, opts)
   end
 
   local msg = string.format("Undo %d change(s) in repo '%s'?", #changes, repo.name)
-  if not ui_picker.confirm(msg, opts) then
+  if not get_ui_picker().confirm(msg, opts) then
     return false, 0, { "cancelled" }
   end
 
@@ -386,7 +405,7 @@ function M.undo_all(opts)
   end
 
   local msg = string.format("Undo all %d change(s) across workspace?", #changes)
-  if not ui_picker.confirm(msg, opts) then
+  if not get_ui_picker().confirm(msg, opts) then
     return false, 0, { "cancelled" }
   end
 
@@ -400,7 +419,10 @@ local function make_picker_handlers()
     get_changes = M.get_changes,
     get_base_info = M.get_base_info,
     get_unified_diff = function(change)
-      return ui_diff.get_unified_diff(change, resolve_repo_base)
+      return get_ui_diff().get_unified_diff(change, resolve_repo_base)
+    end,
+    get_unified_diff_async = function(change, cb)
+      return get_ui_diff().get_unified_diff_async(change, resolve_repo_base, cb)
     end,
     open_diff = function(change)
       return M.open_diff(change)
@@ -421,18 +443,18 @@ function M.open(opts)
   local picker_opts = vim.tbl_extend("keep", opts or {}, {
     picker_keys = M.config.picker_keys,
   })
-  ui_picker.open(picker_opts, make_picker_handlers())
+  get_ui_picker().open(picker_opts, make_picker_handlers())
 end
 
 --- Open the snapshot base picker.
 ---@param opts? { repos?: table[] }
 function M.open_snapshots(opts)
-  ui_picker.open_snapshots(opts, make_picker_handlers())
+  get_ui_picker().open_snapshots(opts, make_picker_handlers())
 end
 
 --- Undo the change corresponding to the current buffer.
 function M.undo_current_file()
-  local change = ui_diff.find_change_for_buf(M.get_changes())
+  local change = get_ui_diff().find_change_for_buf(M.get_changes())
   if not change then
     vim.notify("ai-review: Current buffer has no tracked change against active base", vim.log.levels.WARN)
     return false
@@ -448,7 +470,7 @@ end
 
 --- Toggle reviewed state for the change corresponding to the current buffer.
 function M.toggle_reviewed_current_file()
-  local change = ui_diff.find_change_for_buf(M.get_changes())
+  local change = get_ui_diff().find_change_for_buf(M.get_changes())
   if not change then
     vim.notify("ai-review: Current buffer has no tracked change against active base", vim.log.levels.WARN)
     return nil

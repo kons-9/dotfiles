@@ -140,6 +140,7 @@ function M.open(pr_ref, repo_root, opts)
     remote = config.remote,
     local_only = opts.local_only,
     git_cmd = config.git_cmd,
+    resolved_root = true,
   })
   if not expanded then
     vim.notify("pr-review: " .. tostring(expand_err), vim.log.levels.ERROR)
@@ -156,6 +157,7 @@ function M.open(pr_ref, repo_root, opts)
   local files, diff_err = git.diff(root, base_ref, expanded.head_oid, {
     worktree_path = expanded.worktree_path,
     git_cmd = config.git_cmd,
+    resolved_root = true,
   })
   if not files then
     vim.notify("pr-review: " .. tostring(diff_err), vim.log.levels.ERROR)
@@ -185,14 +187,93 @@ end
 
 ---Gather open PRs across all workspace repositories (or cwd git repo) and let
 ---the user select one to open.
----@param opts? { state?: string, limit?: number, open_picker?: boolean }
----@return table[] prs
+---@param opts? { state?: string, limit?: number, open_picker?: boolean, sync?: boolean, on_done?: fun(prs: table[]) }
+---@return table[]|nil prs
 function M.list(opts)
   opts = opts or {}
   local repos = M.get_repos()
   if #repos == 0 then
     vim.notify("pr-review: no git repositories found.", vim.log.levels.WARN)
     return {}
+  end
+
+  local function finish(all_prs, errors)
+    if #all_prs == 0 then
+      if #errors > 0 then
+        vim.notify("pr-review: failed to list PRs:\n" .. table.concat(errors, "\n"), vim.log.levels.ERROR)
+      else
+        vim.notify("pr-review: no open pull requests found.", vim.log.levels.INFO)
+      end
+      if type(opts.on_done) == "function" then
+        opts.on_done({})
+      end
+      return {}
+    end
+
+    if #errors > 0 then
+      vim.notify("pr-review: partial PR list warnings:\n" .. table.concat(errors, "\n"), vim.log.levels.WARN)
+    end
+
+    if opts.open_picker ~= false then
+      ui_picker.pick_prs(all_prs, {
+        title = "Open Pull Requests",
+        picker = config.picker,
+      }, function(selected)
+        M.open(selected.number, selected.repo_root)
+      end)
+    end
+
+    if type(opts.on_done) == "function" then
+      opts.on_done(all_prs)
+    end
+    return all_prs
+  end
+
+  local use_async = opts.sync ~= true
+    and opts.open_picker ~= false
+    and type(gh.list_prs_async) == "function"
+
+  if use_async then
+    local results_by_idx = {}
+    local errors_by_idx = {}
+    local pending = #repos
+
+    for idx, repo in ipairs(repos) do
+      gh.list_prs_async(repo.path, {
+        gh_cmd = config.gh_cmd,
+        state = opts.state or "open",
+        limit = opts.limit,
+      }, function(prs, err)
+        if prs then
+          for _, pr in ipairs(prs) do
+            pr.repo_root = repo.path
+            pr.repo_name = repo.name
+          end
+          results_by_idx[idx] = prs
+        elseif err then
+          errors_by_idx[idx] = string.format("%s: %s", repo.name, err)
+        end
+
+        pending = pending - 1
+        if pending == 0 then
+          local all_prs = {}
+          local errors = {}
+          for i = 1, #repos do
+            local repo_prs = results_by_idx[i]
+            if repo_prs then
+              for _, pr in ipairs(repo_prs) do
+                table.insert(all_prs, pr)
+              end
+            end
+            if errors_by_idx[i] then
+              table.insert(errors, errors_by_idx[i])
+            end
+          end
+          finish(all_prs, errors)
+        end
+      end)
+    end
+    return nil
   end
 
   local all_prs = {}
@@ -216,29 +297,7 @@ function M.list(opts)
     end
   end
 
-  if #all_prs == 0 then
-    if #errors > 0 then
-      vim.notify("pr-review: failed to list PRs:\n" .. table.concat(errors, "\n"), vim.log.levels.ERROR)
-    else
-      vim.notify("pr-review: no open pull requests found.", vim.log.levels.INFO)
-    end
-    return {}
-  end
-
-  if #errors > 0 then
-    vim.notify("pr-review: partial PR list warnings:\n" .. table.concat(errors, "\n"), vim.log.levels.WARN)
-  end
-
-  if opts.open_picker ~= false then
-    ui_picker.pick_prs(all_prs, {
-      title = "Open Pull Requests",
-      picker = config.picker,
-    }, function(selected)
-      M.open(selected.number, selected.repo_root)
-    end)
-  end
-
-  return all_prs
+  return finish(all_prs, errors)
 end
 
 ---Post a comment on the active (or specified) PR via `gh pr comment`.

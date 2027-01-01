@@ -34,22 +34,25 @@ end
 
 --- Open the changes picker (Snacks.picker if available, else vim.ui.select fallback).
 ---@param opts? { repos?: table[], base?: string, picker_keys?: table }
----@param handlers { get_changes: fun(opts?: table): table[], get_base_info: fun(opts?: table): table, get_unified_diff: fun(change: table): string[], open_diff: fun(change: table), undo_file: fun(change: table): (boolean, string?), toggle_reviewed: fun(change: table): boolean }
+---@param handlers { get_changes: fun(opts?: table): table[], get_base_info: fun(opts?: table): table, get_unified_diff: fun(change: table): string[], get_unified_diff_async?: fun(change: table, cb: fun(lines: string[])), open_diff: fun(change: table), undo_file: fun(change: table): (boolean, string?), toggle_reviewed: fun(change: table): boolean }
 function M.open(opts, handlers)
   opts = opts or {}
   local base_info = handlers.get_base_info({ repos = opts.repos, base = opts.base })
   local title = string.format("AI Review (%s)", base_info.label)
+  local changes_opts = vim.tbl_extend("keep", { base = base_info.ref }, opts)
 
   if snacks.is_available() then
     snacks.open_changes({
       title = title,
       picker_keys = opts.picker_keys,
       get_items = function()
-        return build_change_items(handlers.get_changes(opts))
+        return build_change_items(handlers.get_changes(changes_opts))
       end,
+      format_change_line = core_changes.format_change_line,
       get_preview_lines = function(change)
         return handlers.get_unified_diff(change)
       end,
+      get_unified_diff_async = handlers.get_unified_diff_async,
       on_confirm = function(change)
         handlers.open_diff(change)
       end,
@@ -70,13 +73,13 @@ function M.open(opts, handlers)
         return true
       end,
       on_toggle_reviewed = function(change)
-        handlers.toggle_reviewed(change)
+        return handlers.toggle_reviewed(change)
       end,
     })
     return
   end
 
-  local changes = handlers.get_changes(opts)
+  local changes = handlers.get_changes(changes_opts)
   if #changes == 0 then
     vim.notify("ai-review: No changes against " .. base_info.label, vim.log.levels.INFO)
     return

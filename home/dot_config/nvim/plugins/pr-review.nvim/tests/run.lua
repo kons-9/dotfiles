@@ -566,6 +566,103 @@ local ok_suite, suite_err = pcall(function()
     _G.Snacks = orig_snacks
   end)
 
+  run_test("pr_review.list runs gh.list_prs_async in parallel interactively and supports sync mode", function()
+    local saved_ws = package.loaded["workspace"]
+    local saved_list_async = gh.list_prs_async
+    local saved_list_sync = gh.list_prs
+    local saved_select = vim.ui.select
+
+    -- Provide two distinct git repos via a temp sub-repo since get_repos deduplicates paths
+    local second_repo = vim.fs.joinpath(tmp_root, "second-repo")
+    vim.fn.mkdir(second_repo, "p")
+    git_must(second_repo, { "init" })
+    package.loaded["workspace"] = {
+      get_repos = function()
+        return {
+          { name = "repo-a", path = local_repo },
+          { name = "repo-b", path = second_repo },
+        }
+      end,
+    }
+
+    local pending = {}
+    gh.list_prs_async = function(repo_root, _opts, cb)
+      table.insert(pending, { repo_root = repo_root, cb = cb })
+    end
+
+    local picked_items = nil
+    vim.ui.select = function(items, _opts, _cb)
+      picked_items = items
+    end
+
+    pr_review.setup({ picker = "select" })
+    local ret = pr_review.list()
+    assert_eq(ret, nil, "interactive async list returns nil while pending")
+    assert_eq(#pending, 2, "both repos launched concurrently via list_prs_async")
+    assert_eq(picked_items, nil, "picker waits until all repos settle")
+
+    -- Settle second repo first, then first repo -> order should still preserve repo order
+    pending[2].cb({ { number = 2, title = "PR B" } }, nil)
+    assert_eq(picked_items, nil, "picker still waiting for first repo")
+    pending[1].cb({ { number = 1, title = "PR A" } }, nil)
+    assert_true(picked_items ~= nil and #picked_items == 2, "picker opened with combined PRs")
+    assert_eq(picked_items[1].number, 1, "repo-a PR preserved first")
+    assert_eq(picked_items[2].number, 2, "repo-b PR preserved second")
+
+    -- Programmatic sync mode returns PRs synchronously
+    local sync_calls = 0
+    gh.list_prs = function(o)
+      sync_calls = sync_calls + 1
+      return { { number = sync_calls, title = "Sync " .. tostring(o.cwd) } }, nil
+    end
+    local sync_prs = pr_review.list({ sync = true, open_picker = false })
+    assert_eq(#sync_prs, 2, "sync list returns combined PRs synchronously")
+    assert_eq(sync_calls, 2, "sync list queried both repos")
+
+    gh.list_prs_async = saved_list_async
+    gh.list_prs = saved_list_sync
+    vim.ui.select = saved_select
+    package.loaded["workspace"] = saved_ws
+  end)
+
+  run_test("readonly autocmd skips non-empty buftype and URI buffer names before normalizing path", function()
+    local saved_normalize = git.normalize_path
+    local normalize_calls = 0
+    git.normalize_path = function(p)
+      normalize_calls = normalize_calls + 1
+      return saved_normalize(p)
+    end
+
+    -- Ensure an active worktree exists so the autocmd proceeds past the empty-worktrees guard
+    core_pr.set_session(core_pr.new_session({
+      repo_root = local_repo,
+      repo_name = "sample-repo",
+      worktree_path = vim.fs.joinpath(wt_root, "dummy-wt"),
+      pr = { number = 1, title = "t" },
+      base_ref = "main",
+      head_ref = "HEAD",
+      files = {},
+      readonly = true,
+    }))
+
+    local scratch_buf = vim.api.nvim_create_buf(false, true)
+    vim.bo[scratch_buf].buftype = "nofile"
+    vim.api.nvim_buf_set_name(scratch_buf, "pr-review://base/abc/file.lua")
+    vim.api.nvim_exec_autocmds("BufEnter", { buffer = scratch_buf, modeline = false })
+    assert_eq(normalize_calls, 0, "nofile buffer skipped before normalize_path")
+
+    local uri_buf = vim.api.nvim_create_buf(false, true)
+    vim.bo[uri_buf].buftype = ""
+    vim.api.nvim_buf_set_name(uri_buf, "fugitive://repo/.git//0/file.lua")
+    vim.api.nvim_exec_autocmds("BufEnter", { buffer = uri_buf, modeline = false })
+    assert_eq(normalize_calls, 0, "URI buffer skipped before normalize_path")
+
+    pcall(vim.api.nvim_buf_delete, scratch_buf, { force = true })
+    pcall(vim.api.nvim_buf_delete, uri_buf, { force = true })
+    core_pr.reset_state()
+    git.normalize_path = saved_normalize
+  end)
+
   run_test("integrations.git.expand supports local commit mode, baseRefName fallback, and direct cleanup", function()
     local res, err = git.expand(local_repo, {
       number = 99,

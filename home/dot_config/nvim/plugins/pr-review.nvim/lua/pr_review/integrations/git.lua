@@ -4,6 +4,23 @@ local core_diff = require("pr_review.core.diff")
 local M = {}
 
 local DEFAULT_GIT_CMD = "git"
+local default_git_executable = vim.fn.executable(DEFAULT_GIT_CMD) == 1
+local executable_cache = {
+  [DEFAULT_GIT_CMD] = default_git_executable,
+}
+
+---@param git_cmd? string
+---@return boolean
+local function is_git_executable(git_cmd)
+  local cmd = git_cmd or DEFAULT_GIT_CMD
+  local cached = executable_cache[cmd]
+  if cached ~= nil then
+    return cached
+  end
+  local ok = vim.fn.executable(cmd) == 1
+  executable_cache[cmd] = ok
+  return ok
+end
 
 ---@param text? string
 ---@return string
@@ -91,7 +108,7 @@ function M.run(repo_root, args, opts)
   opts = opts or {}
   local git_cmd = opts.git_cmd or DEFAULT_GIT_CMD
 
-  if vim.fn.executable(git_cmd) ~= 1 then
+  if not is_git_executable(git_cmd) then
     return nil, string.format("git CLI (%s) is not available in PATH", git_cmd)
   end
 
@@ -134,6 +151,12 @@ end
 ---@return string|nil err
 function M.git_root(dir, opts)
   local target = (dir and dir ~= "") and dir or vim.fn.getcwd()
+  if not (opts and opts.git_cmd and opts.git_cmd ~= DEFAULT_GIT_CMD) then
+    local root = vim.fs.root(target, ".git")
+    if root and root ~= "" then
+      return M.normalize_path(root), nil
+    end
+  end
   local out, err = M.run(target, { "rev-parse", "--show-toplevel" }, opts)
   if not out or out == "" then
     return nil, err or "not a git repository"
@@ -283,9 +306,14 @@ end
 ---@return string|nil err
 function M.expand_ref(repo_root, ref, opts)
   opts = opts or {}
-  local root, root_err = M.git_root(repo_root, opts)
-  if not root then
-    return nil, root_err
+  local root, root_err
+  if opts.resolved_root and repo_root and repo_root ~= "" then
+    root = M.normalize_path(repo_root)
+  else
+    root, root_err = M.git_root(repo_root, opts)
+    if not root then
+      return nil, root_err
+    end
   end
 
   local remote = opts.remote or "origin"
@@ -347,9 +375,14 @@ function M.expand(repo_root, pr_info, opts)
     return nil, norm_err
   end
 
-  local root, root_err = M.git_root(repo_root, opts)
-  if not root then
-    return nil, root_err
+  local root, root_err
+  if opts.resolved_root and repo_root and repo_root ~= "" then
+    root = M.normalize_path(repo_root)
+  else
+    root, root_err = M.git_root(repo_root, opts)
+    if not root then
+      return nil, root_err
+    end
   end
 
   local remote = opts.remote or "origin"
@@ -429,6 +462,7 @@ end
 function M.diff(repo_root, base_ref, head_ref, opts)
   local wt_dir = repo_root
   local git_opts = {}
+  local resolved_root = false
   if type(opts) == "string" then
     wt_dir = opts
   elseif type(opts) == "table" then
@@ -436,11 +470,17 @@ function M.diff(repo_root, base_ref, head_ref, opts)
       wt_dir = opts.worktree_path
     end
     git_opts.git_cmd = opts.git_cmd
+    resolved_root = opts.resolved_root == true
   end
 
-  local root, root_err = M.git_root(repo_root, git_opts)
-  if not root then
-    return nil, root_err
+  local root, root_err
+  if resolved_root and repo_root and repo_root ~= "" then
+    root = M.normalize_path(repo_root)
+  else
+    root, root_err = M.git_root(repo_root, git_opts)
+    if not root then
+      return nil, root_err
+    end
   end
   local norm_wt = M.normalize_path(wt_dir)
 
